@@ -4,7 +4,7 @@
 //! The stage page takes the whole window and draws neither.
 use super::library_grid::Tracks;
 use super::stage_page::Pane;
-use super::{PlaybackMode, PlayerApp, TimelineInteraction, egui, theme, tr};
+use super::{PlaybackMode, PlayerApp, TimelineInteraction, egui, passage, theme, tr};
 use crate::library::catalog::{Catalog, Song};
 use crate::library::{MediaInfo, Origin};
 use crate::playlist_ui::codec_label;
@@ -151,6 +151,23 @@ impl Page {
     }
 }
 
+/// How a page has been reached from the last one.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    #[default]
+    Across,
+    /// Into a detail page or back out of it.
+    Detail,
+}
+
+/// A page that has been asked for.
+enum Turn {
+    /// From the rail or by its key.
+    To(Page),
+    /// A detail page, to return from.
+    Into(Page),
+}
+
 #[cfg_attr(not(test), derive(Default))]
 pub(super) struct Shell {
     pub page: Page,
@@ -159,6 +176,9 @@ pub(super) struct Shell {
     back: Vec<Page>,
     /// Where the stage page returns to.
     before_stage: Option<Page>,
+    /// Where the pass being drawn has asked to go; see [`Self::ask`].
+    asked: Option<Turn>,
+    last: Step,
     /// The queue panel beside the library pages.
     pub queue_open: bool,
     /// The stage has its own queue view, independent of the library panel.
@@ -182,6 +202,8 @@ impl Default for Shell {
             pages: super::pages::State::default(),
             back: Vec::new(),
             before_stage: None,
+            asked: None,
+            last: Step::Across,
             queue_open: false,
             stage_pane: Pane::NowPlaying,
             stage_collapsed: false,
@@ -200,6 +222,25 @@ impl Shell {
         }
     }
 
+    /// Ask for a page from the rail, by its key or from another page. A pass
+    /// draws one page from its first panel to its last, so the turn comes
+    /// after it. On the stage its own page is the way back.
+    pub fn ask(&mut self, page: Page) {
+        self.asked = Some(Turn::To(page));
+    }
+    /// Ask for a detail page that can return to this one.
+    pub fn ask_into(&mut self, page: Page) {
+        self.asked = Some(Turn::Into(page));
+    }
+    /// Go where the pass that is over has asked to go.
+    pub fn turn(&mut self) -> Step {
+        match self.asked.take() {
+            Some(Turn::To(page)) => self.follow_key(page),
+            Some(Turn::Into(page)) => self.push(page),
+            None => {}
+        }
+        std::mem::take(&mut self.last)
+    }
     /// Go to a page from the rail: detail history is dropped.
     pub fn open(&mut self, page: Page) {
         if page == Page::Stage {
@@ -209,6 +250,7 @@ impl Shell {
         self.pages.leave_page();
         self.back.clear();
         self.page = page;
+        self.last = Step::Across;
     }
     /// Go to a page by its key. The rail is not on the stage, so there the
     /// stage's own key is the way back.
@@ -223,6 +265,7 @@ impl Shell {
     pub fn push(&mut self, page: Page) {
         if page != self.page {
             self.back.push(std::mem::replace(&mut self.page, page));
+            self.last = Step::Detail;
         }
     }
     #[cfg(test)]
@@ -233,6 +276,7 @@ impl Shell {
         if let Some(page) = self.back.pop() {
             self.pages.leave_page();
             self.page = page;
+            self.last = Step::Detail;
         }
     }
     pub fn enter_stage(&mut self) {
@@ -685,7 +729,7 @@ impl PlayerApp {
                 }
             });
         if let Some(page) = chosen {
-            self.shell.open(page.clone());
+            self.shell.ask(page.clone());
         }
     }
 
@@ -697,7 +741,7 @@ impl PlayerApp {
         announce_key(&button, &keys, Action::OpenStage);
         let hint = keys.hint(&name, [Action::OpenStage]);
         if button.on_hover_text(hint).clicked() {
-            self.shell.leave_stage();
+            self.shell.ask(Page::Stage);
         }
     }
 
@@ -766,18 +810,26 @@ impl PlayerApp {
             vec2(side, side),
         );
         let info = self.playing_info();
+        let start = passage::here(ui.ctx());
+        let mut still = None;
         painter.rect_filled(thumb, 0.0, theme::STAGE);
         // Pausing and reaching the end both retain the source and the last
         // mirrored frame. Only a running output makes that frame live.
-        if !self.output.snapshot().is_playing()
-            || !self.draw_stage_thumbnail(&painter, thumb, mirror_frame)
-        {
+        let scene = if self.output.snapshot().is_playing() {
+            self.stage_thumbnail(thumb, mirror_frame, None)
+        } else {
+            None
+        };
+        if let Some(scene) = scene {
+            painter.add(scene);
+        } else {
+            let start = passage::here(ui.ctx());
             let texture = info
                 .as_ref()
                 .and_then(|(_, info)| info.cover.as_deref())
                 .and_then(|key| {
                     self.covers
-                        .get(ui.ctx(), key, crate::library::COVER_SIZES[0])
+                        .get(ui.ctx(), key, crate::library::COVER_SIZES[1])
                 });
             if let Some(texture) = texture {
                 painter.image(
@@ -789,6 +841,7 @@ impl PlayerApp {
             } else {
                 paint_icon(&painter, thumb.center(), Icon::Stage, theme::LABEL);
             }
+            still = Some(start..passage::here(ui.ctx()));
         }
         painter.rect_stroke(
             thumb,
@@ -796,6 +849,11 @@ impl PlayerApp {
             Stroke::new(1.0, theme::RULE),
             StrokeKind::Inside,
         );
+        self.passage.parts.thumbnail = Some(passage::Thumbnail {
+            at: thumb,
+            shapes: start..passage::here(ui.ctx()),
+            still,
+        });
         if ui
             .interact(thumb, ui.id().with("open-stage"), Sense::click())
             .on_hover_text(
@@ -806,7 +864,7 @@ impl PlayerApp {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            self.shell.enter_stage();
+            self.shell.ask(Page::Stage);
         }
         let left = thumb.right() + 12.0;
         let mut width = zone.right() - left - 12.0;
@@ -877,7 +935,7 @@ impl PlayerApp {
                 .on_hover_text(self.library.error.clone().unwrap_or_default())
                 .clicked()
             {
-                self.shell.open(Page::Playlists);
+                self.shell.ask(Page::Playlists);
             }
         } else if self.status.kind == super::StatusKind::Warning {
             // What went wrong with playback, wherever the user is.

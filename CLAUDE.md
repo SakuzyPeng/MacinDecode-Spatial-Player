@@ -288,10 +288,20 @@ commits. Edit info (`app::edit_dialog`) and the favourite bookmarks send `Mutati
 content ID and artist favourites by lowercased name. The worker marks the catalog for rebuild and leaves
 the playlist snapshots and audio files untouched. The catalog indexes every media ID, including folded
 copies, for playback and detail navigation. The playback bar shows a live thumbnail only while the
-output is playing. `PlayerApp::draw_stage_thumbnail` uses the frame `ui()` already read from the mirror,
+output is playing. `PlayerApp::stage_thumbnail` uses the frame `ui()` already read from the mirror,
 including LFE-only frames, without touching the FIFO. `scene3d::thumbnail` sets the fixed camera and
 uses colour to show measured levels. The thumbnail shares the stage's `SceneRenderer` and has a separate
-offscreen target so it can alternate with the SDR export preview without reallocating either target.
+offscreen target so it can alternate with the SDR export preview without reallocating either target, and
+buffers of its own because a passage draws both scenes in one frame.
+
+A pass draws one page from its first panel to its last. Whatever a page, a key or the rail asks for goes through
+`Shell::ask` (`ask_into` for a detail page) and takes its place after the pass, in `PlayerApp::draw_pages`. Never set
+`shell.page` in the middle of a page. Going to and from the stage, and to and from an album's page, are *passages*
+(`app::passage`, `docs/LIBRARY_PLAN.md`, 页面过渡): the last picture of the page being left and the live page being
+entered are faded, clipped and moved as shapes, by how far the passage has come. Pages do not know about it. They only
+note where their parts are among the shapes of the pass (`passage::here`), and a cover that stands for its album goes
+through `album_cover` so that it can fly. Every other turn is a cut. The test harness's `draw_window` cuts too;
+passages are tested through `draw_pages` (`tests/passages.rs`).
 
 The queue is a system list (`playlists.kind = 'now-playing'`), drawn by `app::queue` as a panel beside the library pages
 and as the stage's pane, with the same rows. Only the playlists page edits it like an ordinary list. The panel, the pane

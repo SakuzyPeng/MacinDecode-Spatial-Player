@@ -348,7 +348,7 @@ impl PlayerApp {
                 let album = &catalog.albums[index];
                 let response = self.release_card(ui, card, album, selected == Some(index), id);
                 if response.double_clicked() {
-                    self.shell.push(Page::Album(album.key.clone()));
+                    self.shell.ask_into(Page::Album(album.key.clone()));
                     change = Some(index);
                 } else if response.clicked() {
                     change = (selected != Some(index)).then_some(index);
@@ -387,7 +387,7 @@ impl PlayerApp {
             pos2(rect.left() + 14. + size / 2., rect.center().y),
             vec2(size, size),
         );
-        self.library_cover(ui.ctx(), &painter, square, album);
+        self.album_cover(ui.ctx(), &painter, square, album);
         let x = square.right() + 12.;
         let width = rect.right() - x - 8.;
         let year = album

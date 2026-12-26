@@ -61,6 +61,12 @@ Apart from the stage page, the window has three parts:
   right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
   title turns into the error, in red. The queue button opens [the queue](#the-queue), which holds whatever plays next.
 
+When you open the stage, its scene grows out of the thumbnail in the playback bar while a line draws the left column open.
+If nothing is playing, the cover in the thumbnail moves to the column instead. Leaving the stage, for whichever page, runs the
+same way back. When you open an album, its cover moves from where it was to the album's page, and returns to its place when you
+go back. Both take less than a third of a second. You can use the new page or go back while they run. All other pages switch at once.
+There are no transitions while your system is set to reduce motion.
+
 ### Keyboard shortcuts
 
 These are the default keys. Change any of them under **Settings → Shortcuts**.

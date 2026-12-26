@@ -9,7 +9,7 @@ use super::pages::button;
 use super::shell::{
     BOTTOM_BAND, CELL, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text,
 };
-use super::{DecodeMetrics, NOTICE_DELAY, PlayerApp, StatusKind, egui, mount, theme, tr};
+use super::{DecodeMetrics, NOTICE_DELAY, PlayerApp, StatusKind, egui, mount, passage, theme, tr};
 use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
 use crate::scene_view::SceneViewFrame;
@@ -561,12 +561,19 @@ impl PlayerApp {
 
     fn paint_cover(&mut self, ui: &egui::Ui, picture: Rect) {
         if let Some(texture) = self.docked_cover(ui.ctx(), picture.size()) {
+            let start = passage::here(ui.ctx());
             ui.painter().image(
                 texture.id(),
                 picture,
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );
+            let end = passage::here(ui.ctx());
+            self.passage.parts.mounted = Some(passage::Cover {
+                at: picture,
+                picture: start..end,
+                trim: end..end,
+            });
             self.cover_zoom_button(ui, picture);
         } else {
             ui.painter().rect_filled(picture, 0., theme::STAGE);

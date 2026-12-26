@@ -11,6 +11,7 @@ mod head_hold;
 mod library_scan;
 mod listener_view;
 mod page_keys;
+mod passages;
 mod queue;
 mod screens;
 #[cfg(macinrender_output)]
@@ -34,8 +35,9 @@ fn open(path: &Path) -> (PlayerApp, egui::Context) {
 }
 
 /// Draw the window as `ui` does for the current page; the scene only when a
-/// renderer exists.
+/// renderer exists. Every turn of a page is a cut here.
 fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
+    app.passage.parts = crate::app::passage::Parts::default();
     if app.shell.page == shell::Page::Stage {
         app.draw_stage_column(ui, None);
         if app.scene_renderer_ready {
@@ -48,6 +50,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
         app.draw_queue(ui);
         app.draw_page(ui);
     }
+    app.shell.turn();
 }
 fn until(app: &mut PlayerApp, context: &egui::Context, predicate: impl Fn(&PlayerApp) -> bool) {
     until_with_timeout(app, context, Duration::from_secs(20), predicate);
@@ -5725,32 +5728,25 @@ fn the_playback_bar_thumbnail_is_live_only_with_a_renderer_and_a_frame() {
     );
     let frame = mirror.read(key).expect("a frame for the current key");
     let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(60.0, 60.0));
-    let draw = |app: &mut PlayerApp, frame: Option<&SceneViewFrame>| {
-        let mut live = false;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live = app.draw_stage_thumbnail(ui.painter(), rect, frame);
-        });
-        output.textures_delta.clear();
-        let callbacks = output
-            .shapes
-            .iter()
-            .filter(|s| matches!(&s.shape, egui::Shape::Callback(c) if c.rect == rect))
-            .count();
-        (live, callbacks)
+    let live = |app: &mut PlayerApp, frame: Option<&SceneViewFrame>| {
+        let shape = app.stage_thumbnail(rect, frame, None);
+        assert!(
+            shape.is_none() || matches!(&shape, Some(egui::Shape::Callback(c)) if c.rect == rect)
+        );
+        shape.is_some()
     };
-    assert_eq!(draw(&mut app, Some(&frame)), (false, 0), "no renderer");
+    assert!(!live(&mut app, Some(&frame)), "no renderer");
     app.scene_renderer_ready = true;
-    assert_eq!(draw(&mut app, None), (false, 0), "no frame");
-    assert_eq!(
-        draw(&mut app, Some(&SceneViewFrame::default())),
-        (false, 0),
+    assert!(!live(&mut app, None), "no frame");
+    assert!(
+        !live(&mut app, Some(&SceneViewFrame::default())),
         "empty frame"
     );
-    assert_eq!(draw(&mut app, Some(&frame)), (true, 1));
+    assert!(live(&mut app, Some(&frame)));
     mirror.write_with_lfe(key, [], Some(measured_lfe(0.5, 480)), 480, 48_000);
     let lfe_only = mirror.read(key).unwrap();
     assert!(lfe_only.objects().is_empty());
-    assert_eq!(draw(&mut app, Some(&lfe_only)), (true, 1), "LFE only");
+    assert!(live(&mut app, Some(&lfe_only)), "LFE only");
 }
 
 #[test]
