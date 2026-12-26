@@ -145,14 +145,15 @@ fn draw(
     };
     if reference {
         let renderer = resources.get_mut::<SceneRenderer>().unwrap();
-        renderer.reserve(device, callback.vertices.len() as u64);
+        let stream = &mut renderer.streams[callback.slot as usize];
+        stream.reserve(device, callback.vertices.len() as u64);
         queue.write_buffer(
-            &renderer.uniforms,
+            &stream.uniforms,
             0,
             bytemuck::cast_slice(&callback.view_projection),
         );
         queue.write_buffer(
-            &renderer.vertices,
+            &stream.vertices,
             0,
             bytemuck::cast_slice(&callback.vertices),
         );
@@ -182,8 +183,9 @@ fn draw(
             ..Default::default()
         });
         viewport(&mut pass, &info);
-        pass.set_bind_group(0, &renderer.bind_group, &[]);
-        pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+        let stream = &renderer.streams[callback.slot as usize];
+        pass.set_bind_group(0, &stream.bind_group, &[]);
+        pass.set_vertex_buffer(0, stream.vertices.slice(..));
         for (pipeline, range) in [
             (&renderer.solid, &callback.solid),
             (&renderer.line, &callback.line),
@@ -889,6 +891,125 @@ fn a_fine_drawing_on_the_front_wall_blends_instead_of_breaking_up() {
     assert!(low >= 112 && high <= 144, "{low}..{high}");
 }
 
+fn wall_line(rect: Rect, line: &str) -> SceneCallback {
+    use crate::lyrics::{
+        Assets, LyricsDocument, Mode, Style,
+        layout::{Frame, Pose},
+    };
+    let style = Style {
+        mode: Mode::Screen,
+        ..Style::default()
+    };
+    let data = std::sync::Arc::new(Assets {
+        lyrics: LyricsDocument::parse(format!("[00:00]{line}").as_bytes()),
+        ..Assets::default()
+    });
+    let mut layer = Frame::new(data, style, Pose::of(style), 2_000, 0, rect.aspect_ratio());
+    let camera = Camera::default().with_angles(0., 0.);
+    let (camera, board) = crate::scene3d::screen::place(camera, None, Some(&mut layer), 0);
+    let mut mesh = MeshBuilder::default();
+    scene::build(
+        &mut mesh,
+        &camera,
+        rect.size(),
+        SceneInput {
+            board,
+            ..Default::default()
+        },
+    );
+    scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer))
+}
+
+/// At this scale each pixel covers more than three dots. A one-dot stroke
+/// must survive wherever earlier lines left space for it in the atlas.
+#[test]
+#[ignore = "requires a GPU adapter to compare glyph coverage after a seek"]
+fn small_wall_glyphs_are_independent_of_atlas_history() {
+    let (device, queue) = device_and_queue();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let rect = Rect::from_min_max(pos2(0., 0.), pos2(150., 124.));
+    let output = texture(&device, format, 1);
+    let line = wall_line(rect, &"| ".repeat(48));
+    let mut blank = wall_line(rect, "|");
+    blank.lyrics.as_mut().unwrap().rows.clear();
+    let paper = render(&device, &queue, format, &blank, false);
+    let direct = render(&device, &queue, format, &line, false);
+    assert!(direct.iter().zip(&paper).any(|(a, b)| a.abs_diff(*b) > 3));
+    for previous in ["(a", "T", "问"] {
+        let mut resources = CallbackResources::default();
+        resources.insert(SceneRenderer::new(&device, format));
+        draw(
+            &device,
+            &queue,
+            &mut resources,
+            &output,
+            &wall_line(rect, previous),
+            false,
+        );
+        draw(&device, &queue, &mut resources, &output, &line, false);
+        let played = readback(&device, &queue, &output);
+        assert!(
+            played.iter().zip(&direct).all(|(a, b)| a.abs_diff(*b) <= 1),
+            "{previous}"
+        );
+    }
+}
+
+/// The dots of the pixel face hardly ever fill whole pixels on a wall. Equal
+/// strokes still have to come out equal, or the letters break up.
+#[test]
+#[ignore = "requires a GPU adapter to draw letters on a wall"]
+fn equal_strokes_on_the_front_wall_get_the_same_ink() {
+    use crate::lyrics::{fonts, paint};
+    let (device, queue) = device_and_queue();
+    // The letters are large enough for a dot to be more than a pixel, and then
+    // so small that it is less.
+    for (count, width, slack) in [(13, 168., 0.04), (13, 149., 0.04), (30, 140., 0.25)] {
+        // None reaches into the place of another.
+        let line = format!("l{}", " l".repeat(count - 1));
+        let rect = Rect::from_min_max(pos2(0., 0.), pos2(width, 124.));
+        // One picture of the wall with its letters, and one without.
+        let mut callback = wall_line(rect, &line);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let with = render(&device, &queue, format, &callback, false);
+        let layer = callback.lyrics.as_mut().unwrap();
+        let mut quads = Vec::new();
+        paint::paint(layer, [width * 1.5, 186.], &mut fonts::atlas(), &mut quads);
+        layer.rows.clear();
+        let without = render(&device, &queue, format, &callback, false);
+        // The ink that each letter has got, around where it stands.
+        let strokes: Vec<f32> = quads
+            .chunks(6)
+            .filter(|quad| quad[0].is_dotted())
+            .map(|quad| {
+                let mut area = Rect::NOTHING;
+                for [x, y, _, w] in quad.iter().map(|vertex| vertex.clip) {
+                    area.extend_with(pos2((1. + x / w) * width * 0.75, (1. - y / w) * 93.));
+                }
+                let mut ink = 0.;
+                for y in 0..186_u16 {
+                    for x in 0..252_u16 {
+                        if area.contains(pos2(f32::from(x) + 0.5, f32::from(y) + 0.5)) {
+                            let at = (usize::from(y) * WIDTH as usize + usize::from(x)) * 4;
+                            ink += f32::from(with[at].saturating_sub(without[at]));
+                        }
+                    }
+                }
+                ink
+            })
+            .collect();
+        assert_eq!(strokes.len(), count);
+        let total: f32 = strokes.iter().sum();
+        for ink in &strokes {
+            let share = ink / total * f32::from(u8::try_from(count).unwrap());
+            assert!(
+                (share - 1.).abs() < slack,
+                "{count} in {width}: {strokes:?}"
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a GPU adapter for alternating SDR preview and thumbnail draws"]
 fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
@@ -941,6 +1062,206 @@ fn playback_bar_thumbnail_shows_levels_without_replacing_the_preview_target() {
         assert_ne!(large, small);
         assert!(original == next_image, "the preview changed");
         assert!(quiet != loud, "SDR thumbnail lost the level cue");
+    }
+}
+
+/// What a passage between two pages draws over: each scene with the place that
+/// it is shown in, as egui would call them, by their points.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test pixels are small and positive"
+)]
+fn passage_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    resources: &mut CallbackResources,
+    format: wgpu::TextureFormat,
+    scenes: &[(&SceneCallback, Rect)],
+) -> impl Fn(f32, f32) -> [u8; 3] + use<> {
+    let screen = ScreenDescriptor {
+        size_in_pixels: [WIDTH, HEIGHT],
+        pixels_per_point: 1.5,
+    };
+    let output = texture(device, format, 1);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    for (scene, _) in scenes {
+        scene.prepare(device, queue, &screen, &mut encoder, resources);
+    }
+    let view = output.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut pass = encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("passage"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear_colour(PAPER, format)),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        })
+        .forget_lifetime();
+    for (scene, at) in scenes {
+        let info = PaintCallbackInfo {
+            viewport: *at,
+            clip_rect: *at,
+            pixels_per_point: screen.pixels_per_point,
+            screen_size_px: screen.size_in_pixels,
+        };
+        viewport(&mut pass, &info);
+        scene.paint(info, &mut pass, resources);
+    }
+    drop(pass);
+    queue.submit([encoder.finish()]);
+    let pixels = readback(device, queue, &output);
+    move |x: f32, y: f32| {
+        let at = ((y * 1.5) as u32 * WIDTH + (x * 1.5) as u32) as usize * 4;
+        [0, 1, 2].map(|i| pixels[at + i])
+    }
+}
+
+const PAPER: eframe::egui::Color32 = eframe::egui::Color32::from_rgb(248, 243, 234);
+
+/// Boxes of these sizes round the origin, and nothing else.
+fn boxes(at: Rect, camera: &Camera, sizes: &[([f32; 3], eframe::egui::Color32)]) -> SceneCallback {
+    use crate::scene3d::mesh::{Rgb, ViewContext};
+    let view = ViewContext {
+        direction: camera.direction(),
+        degeneracy: 0.,
+        world_units_per_point: 0.01,
+        eye: None,
+        ink: Rgb::from_color32(eframe::egui::Color32::BLACK),
+        stage: Rgb::from_color32(PAPER),
+    };
+    let mut mesh = MeshBuilder::default();
+    for (size, colour) in sizes {
+        mesh.add_box([0.; 3], *size, Rgb::from_color32(*colour), &view);
+    }
+    scene_callback(at, camera, &mesh)
+}
+
+/// On its way to the stage the scene is shown smaller than it is drawn. Its
+/// lines get fainter there, and do not break up into dashes.
+#[test]
+#[ignore = "requires a GPU adapter to scale a scene"]
+fn a_thin_line_stays_whole_in_a_smaller_picture_of_its_scene() {
+    use eframe::egui::Color32;
+    let (device, queue) = device_and_queue();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let own = Rect::from_min_max(pos2(4., 4.), pos2(154., 104.));
+    // The camera's angles make it slant across the rows of the picture.
+    let camera = Camera::default().with_angles(35., 25.);
+    let line = boxes(own, &camera, &[([1.6, 0.012, 0.012], Color32::BLACK)]);
+    for scale in [1., 0.62, 0.41, 0.3] {
+        let mut resources = CallbackResources::default();
+        resources.insert(SceneRenderer::new(&device, format));
+        let at = Rect::from_center_size(own.center(), own.size() * scale);
+        let shown = passage_frame(&device, &queue, &mut resources, format, &[(&line, at)]);
+        // How dark each column of pixels is, all over the line's length.
+        let mut columns = Vec::new();
+        for i in -16..=16_i16 {
+            let x = own.center().x + f32::from(i) / 1.5 * scale;
+            let mut dark = 0.;
+            for j in 0..150_u8 {
+                let y = 4. + (f32::from(j) + 0.5) / 1.5;
+                dark += f32::from(PAPER.g().saturating_sub(shown(x, y)[1]));
+            }
+            columns.push(dark);
+        }
+        let mean = columns.iter().sum::<f32>() / 33.;
+        let faintest = columns.iter().copied().fold(f32::MAX, f32::min);
+        assert!(mean > 20., "{scale}: {mean}");
+        assert!(faintest > 0.55 * mean, "{scale}: {columns:?}");
+    }
+}
+
+/// A passage to or from the stage draws the stage's scene smaller than it was
+/// recorded and the thumbnail's over it, both in one frame.
+#[test]
+#[ignore = "requires a GPU adapter to draw two scenes in one frame"]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test pixels are small and positive"
+)]
+fn two_scenes_dissolve_in_one_frame_and_one_of_them_is_scaled() {
+    use eframe::egui::Color32;
+    let (device, queue) = device_and_queue();
+    let [red, green] = [[200, 40, 30], [30, 160, 60]].map(|c| Color32::from_rgb(c[0], c[1], c[2]));
+    // A square of one colour over the middle of a view, and nothing else.
+    let front = Camera::default().with_angles(0., 0.);
+    let square = |colour, at| boxes(at, &front, &[([1.2; 3], colour)]);
+    let own = Rect::from_min_max(pos2(4., 4.), pos2(154., 104.));
+    let half = Rect::from_center_size(own.center(), own.size() / 2.);
+    for format in [
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    ] {
+        let mut resources = CallbackResources::default();
+        resources.insert(SceneRenderer::new(&device, format));
+        let mut frame = |scenes: &[(&SceneCallback, Rect)]| {
+            passage_frame(&device, &queue, &mut resources, format, scenes)
+        };
+        let near =
+            |a: [u8; 3], b: [u8; 3], by: u8| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= by);
+        let paper = [PAPER.r(), PAPER.g(), PAPER.b()];
+        let (cx, cy) = (own.center().x, own.center().y);
+        let large = square(red, own);
+        let small = |amount| {
+            square(green, half)
+                .for_thumbnail()
+                .dissolving(amount, PAPER)
+        };
+        let alone = frame(&[(&large, own)]);
+        // Half as large in half the rectangle, with the same colours.
+        let scaled = frame(&[(&large, half)]);
+        let (mut inside, mut outside) = (0, 0);
+        for i in -30..=30_i16 {
+            let d = f32::from(i);
+            let (one, two) = (alone(cx + 2. * d, cy), scaled(cx + d, cy));
+            if near(one, alone(cx + 2. * d - 3., cy), 2)
+                && near(one, alone(cx + 2. * d + 3., cy), 2)
+            {
+                assert!(near(one, two, 3), "{format:?} at {d}: {one:?} {two:?}");
+                *(if near(one, paper, 2) {
+                    &mut outside
+                } else {
+                    &mut inside
+                }) += 1;
+            }
+        }
+        assert!(inside > 8 && outside > 8, "{inside} {outside}");
+        // Neither scene is drawn from the other's buffers, and the second
+        // covers the first by the amount asked for, its ground included.
+        let whole = frame(&[(&large, half), (&small(1.), half)]);
+        let none = frame(&[(&large, half), (&small(0.), half)]);
+        let middle = frame(&[(&large, half), (&small(0.5), half)]);
+        assert!(
+            whole(cx, cy)[1] > whole(cx, cy)[0] + 60,
+            "{:?}",
+            whole(cx, cy)
+        );
+        assert!(near(whole(cx - 35., cy), paper, 2));
+        for (x, y) in [(cx, cy), (cx - 35., cy), (cx + 5., cy - 5.)] {
+            assert!(near(none(x, y), scaled(x, y), 1));
+            let [a, b] = [scaled(x, y), whole(x, y)];
+            let expected = [0, 1, 2].map(|i| {
+                let [a, b] = [a[i], b[i]].map(|v| f32::from(v) / 255.);
+                // Blending is linear in light where the target is.
+                let half = if format.is_srgb() {
+                    let [a, b] = [a, b].map(|v| ((v + 0.055) / 1.055).powf(2.4));
+                    1.055 * f32::midpoint(a, b).powf(1. / 2.4) - 0.055
+                } else {
+                    f32::midpoint(a, b)
+                };
+                (half * 255.).round() as u8
+            });
+            let actual = middle(x, y);
+            assert!(near(actual, expected, 3), "{actual:?} for {expected:?}");
+        }
     }
 }
 

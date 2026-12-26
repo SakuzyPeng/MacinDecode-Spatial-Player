@@ -9,7 +9,7 @@ use super::pages::button;
 use super::shell::{
     BOTTOM_BAND, CELL, CONTROL_WIDTH, Icon, TOP_BAND, icon_button, paint_icon, text,
 };
-use super::{DecodeMetrics, NOTICE_DELAY, PlayerApp, StatusKind, egui, mount, theme, tr};
+use super::{DecodeMetrics, NOTICE_DELAY, PlayerApp, StatusKind, egui, mount, passage, theme, tr};
 use crate::decoder::TrackingSummary;
 use crate::playlist_ui::codec_label;
 use crate::scene_view::SceneViewFrame;
@@ -22,14 +22,19 @@ const INSET: f32 = 16.;
 pub(crate) const PANE_INSET: f32 = 14.;
 pub(super) const TAB_WIDTH: f32 = 55.;
 const VALUE_END: f32 = TAB_WIDTH * 4.;
+/// Beside Back, a narrower space would cut the title to a few letters.
+const BAND_TEXT: f32 = 96.;
 
 /// Equal-height rows in the space between a pane's tools and the track table.
 /// Scroll offsets stay in points, but both drawing and clicks use whole rows.
+/// Their height follows from the pane alone: a list too short to fill it
+/// leaves the rest empty, and one that grows never moves the rows it has.
 #[derive(Clone, Copy)]
 pub(crate) struct PaneRows {
     area: Rect,
     count: usize,
-    visible: usize,
+    /// How many rows fill the pane.
+    fits: usize,
     pitch: f32,
 }
 
@@ -42,34 +47,34 @@ pub(crate) struct PaneRows {
 impl PaneRows {
     pub fn new(area: Rect, minimum: f32, count: usize) -> Self {
         let height = area.height().max(1.);
-        let visible = ((height / minimum).floor() as usize).clamp(1, count.max(1));
+        let fits = ((height / minimum).floor() as usize).max(1);
         Self {
             area,
             count,
-            visible,
-            pitch: height / visible as f32,
+            fits,
+            pitch: height / fits as f32,
         }
     }
 
     pub fn offset(self, index: usize) -> f32 {
         index
-            .saturating_sub((self.visible - 1) / 2)
-            .min(self.count.saturating_sub(self.visible)) as f32
+            .saturating_sub((self.fits - 1) / 2)
+            .min(self.count.saturating_sub(self.fits)) as f32
             * self.pitch
     }
 
     pub fn visible(self, ui: &mut egui::Ui, viewport: Rect) -> std::ops::Range<usize> {
         let first = ((viewport.top() / self.pitch).round() as usize)
-            .min(self.count.saturating_sub(self.visible));
+            .min(self.count.saturating_sub(self.fits));
         ui.set_height(self.pitch * self.count as f32);
         ui.add_space(self.area.top() - ui.cursor().top());
         ui.skip_ahead_auto_ids(first);
-        first..(first + self.visible).min(self.count)
+        first..(first + self.fits).min(self.count)
     }
 
     /// Compute each boundary from the origin to avoid cumulative rounding.
     pub fn height(self, ui: &egui::Ui, slot: usize) -> f32 {
-        let bottom = if slot + 1 == self.visible {
+        let bottom = if slot + 1 == self.fits {
             self.area.bottom()
         } else {
             self.area.top() + (slot + 1) as f32 * self.pitch
@@ -414,7 +419,8 @@ impl PlayerApp {
         }
     }
 
-    /// While the column is hidden, keep Back and the transport at the bottom.
+    /// While the column is hidden, keep Back, the track and the transport at
+    /// the bottom.
     pub(super) fn draw_stage_band(&mut self, root: &mut egui::Ui) {
         egui::Panel::bottom("stage-band")
             .exact_size(BOTTOM_BAND)
@@ -450,6 +456,11 @@ impl PlayerApp {
                     vec2(width, area.height() - 1.0),
                 );
                 self.draw_controls(ui, controls);
+                let track = Rect::from_x_y_ranges(
+                    back.right() + 14.0..=controls.left() - 16.0,
+                    back.y_range().expand(5.0),
+                );
+                self.draw_band_track(ui, track);
                 if self.demo {
                     let width = (area.right() - controls.right() - 20.).clamp(64., 144.);
                     let stop = Rect::from_center_size(
@@ -461,6 +472,50 @@ impl PlayerApp {
                     }
                 }
             });
+    }
+
+    /// The title over the artist and album, level with Back. What the column
+    /// says in a row of its own takes the place of the second line. Where the
+    /// scene is too narrow for either, the mark of a message still stands.
+    fn draw_band_track(&mut self, ui: &mut egui::Ui, zone: Rect) {
+        let message = self.stage_message();
+        let center = zone.center().y;
+        let wide = zone.width() >= BAND_TEXT;
+        if wide {
+            let (title, detail) = self.stage_track();
+            let draw = |y: f32, line: &str, size: f32, ink: Color32| {
+                let font = FontId::proportional(size);
+                text(
+                    ui.painter(),
+                    pos2(zone.left(), y),
+                    zone.width(),
+                    line,
+                    font,
+                    ink,
+                );
+            };
+            let alone = message.is_none() && detail.is_empty();
+            let above = if alone { 0. } else { 10. };
+            draw(center - above, &title, 13.5, theme::TEXT);
+            if message.is_none() {
+                draw(center + 10., &detail, 11.5, theme::TEXT_SECONDARY);
+            }
+            let hint = format!("{title}\n{detail}");
+            ui.interact(zone, ui.id().with("stage-band-track"), Sense::hover())
+                .on_hover_text(hint.trim_end());
+        }
+        if let Some(message) = message {
+            // The mark begins where the title does.
+            let mark = pos2(zone.left() + 3., center + if wide { 10. } else { 0. });
+            let line = mark + vec2(11., 0.);
+            let (row, width) = if wide {
+                (zone.with_min_y(center), zone.right() - line.x)
+            } else {
+                // Clear of the buttons on both sides in any window.
+                (Rect::from_center_size(mark, vec2(14., 30.)), 0.)
+            };
+            self.message_line(ui, row, mark, line, width, &message);
+        }
     }
 
     /// The cover on its board, or an empty window without one. Returns where
@@ -506,12 +561,19 @@ impl PlayerApp {
 
     fn paint_cover(&mut self, ui: &egui::Ui, picture: Rect) {
         if let Some(texture) = self.docked_cover(ui.ctx(), picture.size()) {
+            let start = passage::here(ui.ctx());
             ui.painter().image(
                 texture.id(),
                 picture,
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );
+            let end = passage::here(ui.ctx());
+            self.passage.parts.mounted = Some(passage::Cover {
+                at: picture,
+                picture: start..end,
+                trim: end..end,
+            });
             self.cover_zoom_button(ui, picture);
         } else {
             ui.painter().rect_filled(picture, 0., theme::STAGE);
@@ -890,51 +952,61 @@ impl PlayerApp {
         if self.shell.stage_pane == Pane::Diagnostics {
             return false;
         }
-        let Some(Message {
-            text: message,
-            warning,
-        }) = self.stage_message()
-        else {
+        let Some(message) = self.stage_message() else {
             return false;
         };
-        let painter = ui.painter_at(row.expand(1.));
-        hline(&painter, row.left(), row.right(), row.top(), theme::RULE);
+        hline(
+            ui.painter(),
+            row.left(),
+            row.right(),
+            row.top(),
+            theme::RULE,
+        );
         let [name, cell] = super::settings_rows::cut(ui, row, TAB_WIDTH + 0.5);
-        let (mark, ink) = if warning {
-            (theme::WARNING, theme::WARNING)
+        let line = pos2(cell.left() + 9.5, cell.center().y);
+        let width = cell.width() - 16.;
+        self.message_line(ui, row, name.center(), line, width, &message);
+        true
+    }
+
+    /// The mark of a message and as much of it as `width` holds. The rest is
+    /// shown on hover, and a press on a warning opens the diagnostics at it.
+    fn message_line(
+        &mut self,
+        ui: &mut egui::Ui,
+        row: Rect,
+        mark: Pos2,
+        line: Pos2,
+        width: f32,
+        message: &Message,
+    ) {
+        use egui::{WidgetInfo, WidgetType};
+        let (colour, ink, sense, kind) = if message.warning {
+            let red = theme::WARNING;
+            (red, red, Sense::click(), WidgetType::Button)
         } else {
-            (theme::MUTED, theme::TEXT_SECONDARY)
+            let grey = theme::TEXT_SECONDARY;
+            (theme::MUTED, grey, Sense::hover(), WidgetType::Label)
         };
-        painter.rect_filled(
-            Rect::from_center_size(name.center(), vec2(6., 6.)),
-            0.,
-            mark,
-        );
-        text(
-            &painter,
-            pos2(cell.left() + 9.5, cell.center().y),
-            cell.width() - 16.,
-            &message,
-            FontId::proportional(11.),
-            ink,
-        );
-        let sense = if warning {
-            Sense::click()
-        } else {
-            Sense::hover()
-        };
-        let response = ui
-            .interact(row, ui.id().with("stage-message"), sense)
-            .on_hover_text(message);
-        if warning
+        let mut mark = Rect::from_center_size(mark, vec2(6., 6.));
+        if width > 0. {
+            let font = FontId::proportional(11.);
+            text(ui.painter(), line, width, &message.text, font, ink);
+            // Letters stand a point below the middle of their line.
+            mark = mark.translate(vec2(0., 1.));
+        }
+        ui.painter().rect_filled(mark, 0., colour);
+        let response = ui.interact(row, ui.id().with("stage-message"), sense);
+        response.widget_info(|| WidgetInfo::labeled(kind, true, &message.text));
+        let response = response.on_hover_text(&message.text);
+        if message.warning
             && response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
         {
-            self.shell.stage_pane = Pane::Diagnostics;
+            self.show_diagnostics(ui.ctx());
             self.shell.reveal_warning = true;
         }
-        true
     }
 }
 

@@ -97,6 +97,7 @@ lyrics-word-timing = Word timing · { $lines }
 lyrics-line-timing = Line timing · { $lines }
 lyrics-album-only = Album only
 lyrics-none-found = No lyrics found
+lyrics-none-hint = No lyrics for this track: link a file or drop one here
 lyrics-origin-failed = Link failed · Fallback · { $name }
 lyrics-origin-linked = Linked · { $name }
 lyrics-origin-file = File · { $name }

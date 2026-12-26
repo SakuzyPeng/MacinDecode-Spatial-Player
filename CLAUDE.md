@@ -273,7 +273,8 @@ for a restored paused track, the scene preview or the export preview.
 
 `ui()` draws one page at a time (`app::shell::Page`). The stage page (`app::stage_page` for its left
 column, plus `draw_meter_bank` and `draw_scene`) takes the whole window. The column's `Pane` switches
-between artwork, the playback queue, bitstream fields and live diagnostics. The bitstream pane and its
+between artwork, the playback queue, bitstream fields and live diagnostics. The column can be folded, and gives
+way to the lyrics panel in a narrow window: `stage_column_hidden` covers both. The bitstream pane and its
 window share inspection results, with independent visibility. The
 diagnostics are a pane only; `app::diagnostics::Report` is one list, drawn and copied from. Placing
 artwork on the wall keeps the sidebar cover available for zoom. Every
@@ -287,10 +288,20 @@ commits. Edit info (`app::edit_dialog`) and the favourite bookmarks send `Mutati
 content ID and artist favourites by lowercased name. The worker marks the catalog for rebuild and leaves
 the playlist snapshots and audio files untouched. The catalog indexes every media ID, including folded
 copies, for playback and detail navigation. The playback bar shows a live thumbnail only while the
-output is playing. `PlayerApp::draw_stage_thumbnail` uses the frame `ui()` already read from the mirror,
+output is playing. `PlayerApp::stage_thumbnail` uses the frame `ui()` already read from the mirror,
 including LFE-only frames, without touching the FIFO. `scene3d::thumbnail` sets the fixed camera and
 uses colour to show measured levels. The thumbnail shares the stage's `SceneRenderer` and has a separate
-offscreen target so it can alternate with the SDR export preview without reallocating either target.
+offscreen target so it can alternate with the SDR export preview without reallocating either target, and
+buffers of its own because a passage draws both scenes in one frame.
+
+A pass draws one page from its first panel to its last. Whatever a page, a key or the rail asks for goes through
+`Shell::ask` (`ask_into` for a detail page) and takes its place after the pass, in `PlayerApp::draw_pages`. Never set
+`shell.page` in the middle of a page. Going to and from the stage, and to and from an album's page, are *passages*
+(`app::passage`, `docs/LIBRARY_PLAN.md`, 页面过渡): the last picture of the page being left and the live page being
+entered are faded, clipped and moved as shapes, by how far the passage has come. Pages do not know about it. They only
+note where their parts are among the shapes of the pass (`passage::here`), and a cover that stands for its album goes
+through `album_cover` so that it can fly. Every other turn is a cut. The test harness's `draw_window` cuts too;
+passages are tested through `draw_pages` (`tests/passages.rs`).
 
 The queue is a system list (`playlists.kind = 'now-playing'`), drawn by `app::queue` as a panel beside the library pages
 and as the stage's pane, with the same rows. Only the playlists page edits it like an ordinary list. The panel, the pane
@@ -326,7 +337,8 @@ picture. Black bars inside a picture belong to it and are never trimmed.
 A track that simply plays has no status text: `StatusLine` (`app.rs`) is `Quiet`, and its readings are in the
 diagnostics. A `Notice` — work in progress, or something this track or build cannot do — appears once it has stood
 for `NOTICE_DELAY`, a `Warning` at once and on the playback bar too. On the stage a message takes one more row of
-the table under the cover (`draw_stage_message`), and the cover never moves for it. The silent preview
+the table under the cover (`draw_stage_message`), and the cover never moves for it. With the column hidden it takes
+the place of the artist in the band along the bottom (`draw_band_track`). The silent preview
 label comes directly from the output snapshot so a decoder update cannot clear it or restart the notice timer.
 
 Only two things open a separate viewport: Bitstream details (`draw_bitstream_details_window` in `app.rs`, which is

@@ -23,7 +23,7 @@ const BROWSER_WIDTH: f32 = 220.;
 use super::edit_dialog::{EditDialog, Outcome};
 use super::library_grid::{self, Tracks};
 use super::shell::{CELL, Icon, Page, TOP_BAND, icon_button, paint_icon, text};
-use super::{PlayerApp, egui, theme, tr};
+use super::{PlayerApp, egui, passage, theme, tr};
 use crate::library::catalog::{Album, AlbumArtist, Catalog, Name, Song};
 use crate::library::{Mutation, Origin};
 use crate::media::MediaCodec;
@@ -38,6 +38,9 @@ const POSTER_GAP: f32 = 3.0;
 /// Three navigation cells for the square cover and one for credits and the gap.
 const POSTER_SIDE: f32 = 3.0 * CELL;
 const POSTER_HEIGHT: f32 = 4.0 * CELL - POSTER_GAP;
+/// Seconds that a clicked cover stays where it is before it flies to its page.
+/// The second press of most double-clicks has come by then.
+const HOLD: f64 = 0.12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum CodecFilter {
@@ -113,7 +116,8 @@ pub(super) struct State {
     search_focus: SearchFocus,
     /// Leave the clicked row on screen until a second click can no longer
     /// turn the navigation into playback.
-    pending_open: Option<(Page, f64)>,
+    pending_open: Option<Pending>,
+    opened: Option<Opened>,
     /// All indexes below refer to this one snapshot. A weak reference keeps
     /// its identity unique without keeping the old songs and artwork alive.
     catalog: Weak<Catalog>,
@@ -127,6 +131,25 @@ pub(super) struct State {
     songs: Cache,
     search_codec: CodecFilter,
     found: Option<Arc<search::Results>>,
+}
+
+/// A page that a click will open.
+struct Pending {
+    page: Page,
+    /// When, and until when a second click makes it a double-click.
+    due: f64,
+    until: f64,
+    at: Pos2,
+}
+
+/// The page of an album whose cover is flying to it, before a double-click on
+/// the cover can be told from a click.
+struct Opened {
+    page: Page,
+    until: f64,
+    at: Pos2,
+    /// The second press has taken the page back.
+    back: bool,
 }
 
 #[derive(Default)]
@@ -231,7 +254,7 @@ impl State {
             && self
                 .pending_open
                 .as_ref()
-                .is_some_and(|(first, _)| *first == page)
+                .is_some_and(|first| first.page == page)
         {
             Request::Play(playable(catalog, songs), 0)
         } else {
@@ -241,6 +264,7 @@ impl State {
 
     pub(super) fn leave_page(&mut self) {
         self.pending_open = None;
+        self.opened = None;
         self.selection.clear();
         self.dialog = None;
         self.search_focus = SearchFocus::default();
@@ -798,6 +822,16 @@ fn playable(catalog: &Catalog, songs: &[usize]) -> Vec<MediaId> {
         .collect()
 }
 
+/// An album with the artist it is credited to. The favourites open it there.
+fn credited<'a>(
+    catalog: &'a Catalog,
+    key: &str,
+) -> Option<(&'a crate::library::catalog::Artist, &'a Album)> {
+    let album = &catalog.albums[catalog.album(key)?];
+    let owner = catalog.artist(album.artist.named()?)?;
+    Some((owner, album))
+}
+
 fn play_tools(
     ui: &mut egui::Ui,
     slots: [Rect; 2],
@@ -823,6 +857,18 @@ fn play_tools(
         }
         requests.push(Request::Play(media, 0));
     }
+}
+
+/// The dark rule between a poster's cover and its credits. It lies on the
+/// cover, and goes with it to the album's page.
+fn credits_rule(painter: &egui::Painter, cover: Rect) {
+    hline(
+        painter,
+        cover.left(),
+        cover.right(),
+        cover.bottom(),
+        theme::INK,
+    );
 }
 
 fn codec_name(codec: MediaCodec) -> &'static str {
@@ -874,7 +920,16 @@ impl PlayerApp {
                     let delay = root
                         .ctx()
                         .options(|o| o.input_options.max_double_click_delay);
-                    self.shell.pages.pending_open = Some((page, now + delay));
+                    let flies = matches!(&page, Page::Album(key)
+                        if self.cover_flies(root.ctx(), key)
+                            && (self.shell.page != Page::Favourites
+                                || credited(&self.library.catalog, key).is_none()));
+                    self.shell.pages.pending_open = Some(Pending {
+                        page,
+                        due: now + if flies { HOLD } else { delay },
+                        until: now + delay,
+                        at: root.input(|i| i.pointer.interact_pos()).unwrap_or_default(),
+                    });
                 }
                 Request::Edit(dialog) => self.shell.pages.edit = Some(dialog),
                 Request::Playlist(action) => self.handle_playlist_action(action),
@@ -907,31 +962,87 @@ impl PlayerApp {
                 }
             }
         }
-        if let Some((page, deadline)) = self.shell.pages.pending_open.take() {
-            if now >= deadline {
-                let catalog = &self.library.catalog;
-                if self.shell.page == Page::Favourites
-                    && let Page::Album(key) = &page
-                    && let Some(index) = catalog.album(key)
-                    && let Some(owner) = catalog.albums[index]
-                        .artist
-                        .named()
-                        .and_then(|name| catalog.artist(name))
-                {
-                    self.shell
-                        .pages
-                        .artists
-                        .choose(owner, Some(&catalog.albums[index]));
-                    self.shell.push(Page::Artist(owner.name.clone()));
-                } else {
-                    self.shell.push(page);
-                }
-                root.ctx().request_repaint();
-            } else {
-                self.shell.pages.pending_open = Some((page, deadline));
-                root.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs_f64(deadline - now));
+        self.open_pending(root, now);
+        self.second_click(root, now);
+    }
+
+    fn open_pending(&mut self, root: &egui::Ui, now: f64) {
+        let Some(pending) = self.shell.pages.pending_open.take() else {
+            return;
+        };
+        let soon = pending.due < pending.until;
+        // A press during the hold may be the second of a double-click.
+        let pressed = soon && root.input(|i| i.pointer.primary_down());
+        if now < pending.due || pressed {
+            root.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(
+                    (pending.due - now).max(0.),
+                ));
+            self.shell.pages.pending_open = Some(pending);
+            return;
+        }
+        let catalog = Arc::clone(&self.library.catalog);
+        let owner = match &pending.page {
+            Page::Album(key) if self.shell.page == Page::Favourites => credited(&catalog, key),
+            _ => None,
+        };
+        if let Some((owner, album)) = owner {
+            self.shell.pages.artists.choose(owner, Some(album));
+            self.shell.push(Page::Artist(owner.name.clone()));
+        } else {
+            if soon {
+                self.shell.pages.opened = Some(Opened {
+                    page: pending.page.clone(),
+                    until: pending.until,
+                    at: pending.at,
+                    back: false,
+                });
             }
+            self.shell.push(pending.page);
+        }
+        root.ctx().request_repaint();
+    }
+
+    /// A second primary press starts the return trip while we wait for the
+    /// release. Only a completed double-click commits it and plays the album.
+    fn second_click(&mut self, root: &egui::Ui, now: f64) {
+        let Some(mut opened) = self.shell.pages.opened.take() else {
+            return;
+        };
+        let here = self.shell.page == opened.page;
+        if !opened.back && (!here || now >= opened.until) {
+            return;
+        }
+        let reach = root.ctx().options(|o| o.input_options.max_click_dist);
+        let place = Rect::from_center_size(opened.at, egui::Vec2::splat(2. * reach));
+        let cover = root
+            .interact(place, egui::Id::new("second-click"), Sense::CLICK)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let pressed = cover.is_pointer_button_down_on()
+            && root.input(|i| {
+                i.focused && i.pointer.primary_down() && i.pointer.could_any_button_be_click()
+            });
+        if (pressed || cover.clicked_by(egui::PointerButton::Primary)) && here {
+            self.shell.go_back();
+            opened.back = true;
+        }
+        if cover.double_clicked() {
+            let catalog = &self.library.catalog;
+            if let Page::Album(key) = &opened.page
+                && let Some(index) = catalog.album(key)
+            {
+                self.play_now(playable(catalog, &catalog.albums[index].songs), 0);
+            }
+        } else if opened.back && !pressed {
+            // A drag, a cancelled press or a late release leaves the first
+            // click in effect. Restore the single detail entry we just popped.
+            self.shell.push(opened.page);
+        } else if pressed || now < opened.until {
+            if now < opened.until {
+                root.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(opened.until - now));
+            }
+            self.shell.pages.opened = Some(opened);
         }
     }
 
@@ -1103,6 +1214,7 @@ impl PlayerApp {
         child.set_clip_rect(ui.clip_rect().intersect(body));
         child.spacing_mut().item_spacing = vec2(0.0, POSTER_GAP);
         let playing = self.playing_media();
+        let mut posters = 0;
         egui::ScrollArea::vertical()
             .id_salt("poster-wall")
             .auto_shrink([false, false])
@@ -1130,7 +1242,9 @@ impl PlayerApp {
                         }
                     }
                 }
+                posters = passage::here(ui.ctx());
             });
+        self.passage.parts.veil = posters..passage::here(ui.ctx());
     }
 
     fn demo_tile(&mut self, ui: &mut egui::Ui, tile: Rect, requests: &mut Vec<Request>) {
@@ -1147,6 +1261,7 @@ impl PlayerApp {
             },
         );
         paint_icon(painter, cover.center(), Icon::Stage, theme::ACCENT);
+        credits_rule(painter, cover);
         let band = Rect::from_min_max(pos2(tile.left(), cover.bottom()), tile.max);
         self.paint_band(
             ui,
@@ -1177,6 +1292,7 @@ impl PlayerApp {
     ) {
         let album = &catalog.albums[index];
         let cover = Rect::from_min_size(tile.min, vec2(tile.width(), tile.width()));
+        let start = passage::here(ui.ctx());
         let response = ui
             .interact(
                 tile,
@@ -1200,6 +1316,7 @@ impl PlayerApp {
             painter.rect_filled(cover, 0.0, theme::STAGE);
             paint_icon(painter, cover.center(), Icon::Albums, theme::LABEL);
         }
+        let end = passage::here(ui.ctx());
         if response.hovered() {
             painter.rect_stroke(
                 cover,
@@ -1208,13 +1325,22 @@ impl PlayerApp {
                 StrokeKind::Inside,
             );
         }
+        credits_rule(painter, cover);
+        let cover = passage::Cover {
+            at: cover,
+            picture: start..end,
+            trim: end..passage::here(ui.ctx()),
+        };
+        let band = tile.with_min_y(cover.at.bottom());
+        self.passage
+            .parts
+            .cover(&album.key, cover, painter.clip_rect());
         let badge = match album.codecs.len() {
             0 => String::new(),
             1 => codec_name(album.codecs[0]).to_owned(),
             n => format!("{} +{}", codec_name(album.codecs[0]), n - 1),
         };
         let year = album.year.map(|y| y.to_string()).unwrap_or_default();
-        let band = Rect::from_min_max(pos2(tile.left(), cover.bottom()), tile.max);
         let is_playing = playing
             .and_then(|m| catalog.song_for(m))
             .is_some_and(|s| catalog.songs[s].album == index);
@@ -1237,8 +1363,8 @@ impl PlayerApp {
         }
     }
 
-    /// The band under a poster: a dark rule, then title and badge, then
-    /// artist and the right-hand note.
+    /// The band under a poster, below its [`credits_rule`]: title and badge,
+    /// then artist and the right-hand note.
     #[allow(clippy::too_many_arguments, reason = "the band's four texts")]
     fn paint_band(
         &self,
@@ -1260,7 +1386,6 @@ impl PlayerApp {
                 theme::SURFACE
             },
         );
-        hline(painter, band.left(), band.right(), band.top(), theme::INK);
         let top = band.center().y - 9.0;
         let bottom = band.center().y + 9.0;
         let badge_width = if badge.is_empty() {
@@ -1386,7 +1511,7 @@ impl PlayerApp {
                             pos2(cell.left() + FIRST_COLUMN_INSET + 14., cell.center().y),
                             vec2(28., 28.),
                         );
-                        self.library_cover(&ctx, painter, cover, album);
+                        self.album_cover(&ctx, painter, cover, album);
                         rect = rect.with_min_x(cover.right());
                     }
                     if !columns[c].right && album_at(i).is_some() {
@@ -1543,21 +1668,7 @@ impl PlayerApp {
             head.bottom(),
             theme::RULE,
         );
-        if let Some(texture) = album
-            .cover
-            .as_deref()
-            .and_then(|k| self.covers.get(ui.ctx(), k, crate::library::COVER_SIZES[1]))
-        {
-            ui.painter().image(
-                texture.id(),
-                cover,
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            ui.painter().rect_filled(cover, 0.0, theme::STAGE);
-            paint_icon(ui.painter(), cover.center(), Icon::Albums, theme::LABEL);
-        }
+        self.album_cover(ui.ctx(), ui.painter(), cover, album);
         let info = Rect::from_min_max(pos2(cover.right() + 1.0, head.top()), head.max);
         let painter = ui.painter();
         text(
@@ -1770,6 +1881,28 @@ impl PlayerApp {
         if button(ui, rect, &label, false, true).clicked() {
             requests.push(Request::Back);
         }
+    }
+
+    /// The cover of an album that is a thing of its own on this page. It flies
+    /// from here to the album's page and back.
+    fn album_cover(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: Rect,
+        album: &Album,
+    ) {
+        let start = passage::here(ctx);
+        self.library_cover(ctx, painter, rect, album);
+        let end = passage::here(ctx);
+        let cover = passage::Cover {
+            at: rect,
+            picture: start..end,
+            trim: end..end,
+        };
+        self.passage
+            .parts
+            .cover(&album.key, cover, painter.clip_rect());
     }
 
     fn library_cover(

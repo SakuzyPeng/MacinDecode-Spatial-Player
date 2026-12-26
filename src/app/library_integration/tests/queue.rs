@@ -456,6 +456,63 @@ fn rows_are_taken_out_dragged_and_played_next_by_hand() {
     }
 }
 
+/// On the stage the rows fill the pane, as long as there are enough of them.
+/// A few keep the places they have in a full queue, and what is empty below
+/// them is its end.
+#[test]
+fn a_few_songs_on_the_stage_keep_the_rows_of_a_full_queue() {
+    let mut window = Window::new();
+    let (app, ctx) = (&mut window.app, &window.ctx);
+    let list = app.library.desired_browse.unwrap();
+    let file = |i| std::env::temp_dir().join(format!("queue/song {i:02}.ac4"));
+    let files = (0..30).map(file).collect();
+    app.library.mutate(Mutation::Add(list, files));
+    settle(app, ctx);
+    let songs = app.library.browse.clone().unwrap();
+    app.shell.enter_stage();
+    app.shell.stage_pane = crate::app::stage_page::Pane::Queue;
+    let mut places = |size: egui::Vec2, count: usize| {
+        window.size = size;
+        let entries = songs.entries[..count].to_vec();
+        let queue = PlaylistSnapshot::new(songs.summary.clone(), entries, songs.browse.clone());
+        window.app.library.playing = Some(Arc::new(queue));
+        // A build without a decoder says so in a row above the table.
+        window.app.status = StatusLine::quiet();
+        let titles = painted_text(&window.draw(vec![]));
+        let titles = titles.into_iter().filter(|(said, place, clip)| {
+            said.starts_with("song ")
+                && !said.contains('.')
+                && (place.left() - 48.).abs() < 3.
+                && clip.contains_rect(*place)
+        });
+        titles.map(|(_, place, _)| place).collect::<Vec<_>>()
+    };
+    for (height, fits) in [(620., 4), (871., 8), (1080., 12)] {
+        let size = vec2(1180., height);
+        places(size, 30);
+        let full = places(size, 30);
+        assert_eq!(full.len(), fits, "{height}");
+        for count in [1, 2, 3, fits - 1, fits, fits + 1] {
+            assert_eq!(places(size, count), full[..count.min(fits)], "{height}");
+        }
+    }
+
+    // A song let go of below the last one goes there.
+    let mut window = self::window();
+    window.size.y = 871.;
+    let songs = window.app.library.browse.clone().unwrap();
+    let three = songs.entries[..3].iter().map(|e| e.media).collect();
+    window.app.play_now(three, 1);
+    settle(&mut window.app, &window.ctx);
+    window.app.shell.enter_stage();
+    window.app.shell.stage_pane = crate::app::stage_page::Pane::Queue;
+    window.draw(vec![]);
+    let output = window.draw(vec![]);
+    let [one, three] = ["one", "three"].map(|title| row(&output, title).center());
+    drag(&mut window, one, three + vec2(0., 150.));
+    assert_eq!(order(&window), ["two", "three", "one"]);
+}
+
 /// The wheel does nothing while a row is dragged, so the list moves on by
 /// itself: in the queue, and in the table of a playlist.
 #[test]

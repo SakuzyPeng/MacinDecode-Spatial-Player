@@ -61,6 +61,12 @@ Apart from the stage page, the window has three parts:
   right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
   title turns into the error, in red. The queue button opens [the queue](#the-queue), which holds whatever plays next.
 
+When you open the stage, its scene grows out of the thumbnail in the playback bar while a line draws the left column open.
+If nothing is playing, the cover in the thumbnail moves to the column instead. Leaving the stage, for whichever page, runs the
+same way back. When you open an album, its cover moves from where it was to the album's page, and returns to its place when you
+go back. Both take less than a third of a second. You can use the new page or go back while they run. All other pages switch at once.
+There are no transitions while your system is set to reduce motion.
+
 ### Keyboard shortcuts
 
 These are the default keys. Change any of them under **Settings → Shortcuts**.
@@ -224,9 +230,10 @@ file manager. The line under the list is the library's status, with **Retry** wh
 ### The stage
 
 The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
-Click the arrow on the sidebar’s right edge to collapse it. Back and the playback controls move to the bottom.
+Click the arrow on the sidebar’s right edge to collapse it. Back, the title and the playback controls move to the bottom.
 Click the arrow at the left edge of the stage to restore the same tab. Opening the queue or diagnostics also brings the sidebar back.
 Queue, Stream and Status scroll by whole rows. Visible rows share the spare height so the last row meets the table or message below.
+A queue of a few songs, or a stream report with a few rows left, keeps the same row height and leaves the rest empty.
 You can still scroll through a warning taller than the pane.
 The four rows above playback show codec, output, head tracking and loudness.
 The output row pairs the device with the renderer. Hover over the renderer for its current state.
@@ -237,7 +244,8 @@ The title, artist, album and year wrap into centred lines. The whole block sits 
 the board and the table. If the text exceeds the available height, scroll over it to read the rest.
 There is no status text while a track simply plays. A message takes one more row above the table when something
 takes longer than a second, when seeking is not possible yet, or when something went wrong. It leaves when that is
-over. A red one is a warning: click it to read all of it under **Status**.
+over. A red one is a warning: click it to read all of it under **Status**. While the sidebar is collapsed, the message
+stands below the title at the bottom, in place of the artist and album.
 On builds with silent scene preview, the stage indicates that there is no audio output even while paused or indexing.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
@@ -264,8 +272,8 @@ Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
 In a narrow window with the
-lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
-the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
+lyrics panel open, the column gives way to the scene. Back, the title and the controls move to a band along
+the bottom. Without room for text only the mark of a message remains; hover over it to read the message. Pressing the queue button then closes the lyrics panel and restores the sidebar.
 
 ### Settings
 
@@ -580,10 +588,12 @@ lyrics nor artwork keep the object view.
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
 The subtitle band spans the scene column and vertically centers the original and translation
-together, or a single line on its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
+together, or a single line on its own. Each row keeps its place from the moment it appears until it leaves, even while
+the translation comes and goes a little later. The lyric highlights and pixel arrow use the same orange as the scene counters.
 The title and artist normally sit centered beneath the cover in the selected lyric typeface,
 with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
-right of the cover and allow up to three lines for the title. The artist's size follows the
+right of the cover, in letters as large as that column allows. A long title takes more lines before
+its letters get smaller. The artist's size follows the
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 **Page** centers the cover, title and artist together vertically. They fill the middle of the page when there are no lyrics.
@@ -660,7 +670,8 @@ in time with the singing. **Word lift** offers Off, Single or Wave and defaults 
 of lift on the active character.
 
 The **Line transition** choices are Cut, Typewriter, Scan line, Glitch, Dissolve
-and Slide. The default is Slide with a 180 ms translation delay. Full pages offer
+and Slide. The default is Slide with a 180 ms translation delay. If the next line has no translation, the last
+one leaves together with its line. Full pages offer
 a pixel arrow, distance dimming and pixel-step scrolling. **View transition** defaults to
 620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
 playback. The player reads the system reduced-motion preference at startup.

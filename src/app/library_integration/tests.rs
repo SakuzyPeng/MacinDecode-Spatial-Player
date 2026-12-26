@@ -11,6 +11,7 @@ mod head_hold;
 mod library_scan;
 mod listener_view;
 mod page_keys;
+mod passages;
 mod queue;
 mod screens;
 #[cfg(macinrender_output)]
@@ -34,8 +35,9 @@ fn open(path: &Path) -> (PlayerApp, egui::Context) {
 }
 
 /// Draw the window as `ui` does for the current page; the scene only when a
-/// renderer exists.
+/// renderer exists. Every turn of a page is a cut here.
 fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
+    app.passage.parts = crate::app::passage::Parts::default();
     if app.shell.page == shell::Page::Stage {
         app.draw_stage_column(ui, None);
         if app.scene_renderer_ready {
@@ -48,6 +50,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
         app.draw_queue(ui);
         app.draw_page(ui);
     }
+    app.shell.turn();
 }
 fn until(app: &mut PlayerApp, context: &egui::Context, predicate: impl Fn(&PlayerApp) -> bool) {
     until_with_timeout(app, context, Duration::from_secs(20), predicate);
@@ -223,8 +226,13 @@ fn viewport_frame(
 }
 
 /// A button by its accessible name, for buttons drawn as icons.
-#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
 fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    named_area(output, label).center()
+}
+
+/// The area in which it answers.
+#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
+fn named_area(output: &egui::FullOutput, label: &str) -> egui::Rect {
     let bounds = output
         .platform_output
         .accesskit_update
@@ -238,10 +246,8 @@ fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         .1
         .bounds()
         .unwrap();
-    egui::pos2(
-        bounds.x0.midpoint(bounds.x1) as f32,
-        bounds.y0.midpoint(bounds.y1) as f32,
-    )
+    let corner = |x: f64, y: f64| egui::pos2(x as f32, y as f32);
+    egui::Rect::from_min_max(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1))
 }
 
 fn click_widget(
@@ -4882,10 +4888,43 @@ fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
     let empty = frame(&mut app, 0.1);
     let y = 760. - shell::BOTTOM_BAND;
     assert!(visible_label(&empty, &tr::lyrics_link()).top() > y);
+    // Without lyrics a sentence stands over the actions, in line with the
+    // texts above it. Nothing in either tab is boxed inside its row.
+    let boxed = |frame: &egui::FullOutput, row: egui::Rect| {
+        frame.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Rect(r) => r.stroke.width > 0. && r.rect.intersects(row),
+            _ => false,
+        })
+    };
+    let hint = visible_label(&empty, &tr::lyrics_none_hint());
+    let section = visible_label(&empty, &tr::lyrics_quick_presets().to_uppercase());
+    assert!((hint.left() - section.left()).abs() < 1.5);
+    assert!(hint.top() > y + 10. && hint.bottom() < y + 37. && !boxed(&empty, hint));
+    // The stage's own column has texts of the same names.
+    let in_panel = |frame: &egui::FullOutput, label: &str| {
+        let mut texts = painted_text(frame).into_iter();
+        let text = texts.find(|(said, place, _)| said == label && place.left() > 812.);
+        text.unwrap_or_else(|| panic!("no {label} in the panel")).1
+    };
+    let in_line = |frame: &egui::FullOutput, status: &str, origin: &str| {
+        let song = in_panel(frame, "header");
+        for (value, name) in [
+            (status, tr::lyrics_source_kind()),
+            ("header", tr::lyrics_source_title()),
+            (origin, tr::lyrics_source_file()),
+        ] {
+            let [value, name] = [value, &name].map(|text| in_panel(frame, text));
+            assert!((value.left() - song.left()).abs() < 1.5);
+            assert!((value.center().y - name.center().y).abs() < 1.1);
+            assert!((value.height() - name.height()).abs() < 4. && !boxed(frame, value));
+        }
+    };
     let src = visible_label(&empty, &tr::lyrics_tab_source()).center();
     click_widget(&mut app, &ctx, src, 0.25);
     let sources = frame(&mut app, 0.4);
     assert!(visible_label(&sources, &tr::lyrics_reveal()).bottom() < y);
+    let track = tr::lyrics_origin_track("header.ac4");
+    in_line(&sources, &tr::lyrics_album_only(), &track);
     let path = dir.path().join("header.lrc");
     for (i, content) in [
         (1, "First line\nSecond line"),
@@ -4896,11 +4935,12 @@ fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
         app.sync_lyrics(&ctx);
         until(&mut app, &ctx, |app| !app.lyrics.load.pending());
         let loaded = frame(&mut app, f64::from(i));
-        let target = if i == 1 {
-            tr::lyrics_next_line()
+        let (status, target) = if i == 1 {
+            (tr::lyrics_plain_text(2), tr::lyrics_next_line())
         } else {
-            "+500".to_owned()
+            (tr::lyrics_line_timing(2), "+500".to_owned())
         };
+        in_line(&loaded, &status, &tr::lyrics_origin_file("header.lrc"));
         let button = visible_label(&loaded, &target);
         assert!(button.top() > y + 46.);
         click_widget(&mut app, &ctx, button.center(), f64::from(i) + 0.2);
@@ -5688,32 +5728,25 @@ fn the_playback_bar_thumbnail_is_live_only_with_a_renderer_and_a_frame() {
     );
     let frame = mirror.read(key).expect("a frame for the current key");
     let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(60.0, 60.0));
-    let draw = |app: &mut PlayerApp, frame: Option<&SceneViewFrame>| {
-        let mut live = false;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live = app.draw_stage_thumbnail(ui.painter(), rect, frame);
-        });
-        output.textures_delta.clear();
-        let callbacks = output
-            .shapes
-            .iter()
-            .filter(|s| matches!(&s.shape, egui::Shape::Callback(c) if c.rect == rect))
-            .count();
-        (live, callbacks)
+    let live = |app: &mut PlayerApp, frame: Option<&SceneViewFrame>| {
+        let shape = app.stage_thumbnail(rect, frame, None);
+        assert!(
+            shape.is_none() || matches!(&shape, Some(egui::Shape::Callback(c)) if c.rect == rect)
+        );
+        shape.is_some()
     };
-    assert_eq!(draw(&mut app, Some(&frame)), (false, 0), "no renderer");
+    assert!(!live(&mut app, Some(&frame)), "no renderer");
     app.scene_renderer_ready = true;
-    assert_eq!(draw(&mut app, None), (false, 0), "no frame");
-    assert_eq!(
-        draw(&mut app, Some(&SceneViewFrame::default())),
-        (false, 0),
+    assert!(!live(&mut app, None), "no frame");
+    assert!(
+        !live(&mut app, Some(&SceneViewFrame::default())),
         "empty frame"
     );
-    assert_eq!(draw(&mut app, Some(&frame)), (true, 1));
+    assert!(live(&mut app, Some(&frame)));
     mirror.write_with_lfe(key, [], Some(measured_lfe(0.5, 480)), 480, 48_000);
     let lfe_only = mirror.read(key).unwrap();
     assert!(lfe_only.objects().is_empty());
-    assert_eq!(draw(&mut app, Some(&lfe_only)), (true, 1), "LFE only");
+    assert!(live(&mut app, Some(&lfe_only)), "LFE only");
 }
 
 #[test]

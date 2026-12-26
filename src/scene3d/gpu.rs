@@ -27,17 +27,69 @@ pub struct SceneRenderer {
     transparent: wgpu::RenderPipeline,
     faded_depth: wgpu::RenderPipeline,
     faded_colour: wgpu::RenderPipeline,
+    /// What each slot is drawn from. A passage to or from the stage shows both
+    /// in one frame, and every buffer is written before either is drawn.
+    streams: [Stream; 2],
+    composite: wgpu::RenderPipeline,
+    scaled: wgpu::RenderPipeline,
+    dissolve: wgpu::RenderPipeline,
+    mix_body: wgpu::RenderPipeline,
+    composite_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// For a picture drawn at another size than its own.
+    smooth: wgpu::Sampler,
+    target_format: wgpu::TextureFormat,
+    samples: u32,
+    targets: [Option<SceneTarget>; 2],
+}
+
+struct Stream {
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     vertex_capacity: u64,
-    composite: wgpu::RenderPipeline,
-    mix_body: wgpu::RenderPipeline,
-    composite_layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
-    target_format: wgpu::TextureFormat,
-    samples: u32,
-    targets: [Option<SceneTarget>; 2],
+}
+
+impl Stream {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene3d_uniforms"),
+            size: 96,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene3d_uniforms_bind_group"),
+                layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                }],
+            }),
+            uniforms,
+            vertices: vertex_buffer(device, INITIAL_VERTEX_CAPACITY),
+            vertex_capacity: INITIAL_VERTEX_CAPACITY,
+        }
+    }
+
+    fn reserve(&mut self, device: &wgpu::Device, vertices: u64) {
+        if vertices <= self.vertex_capacity {
+            return;
+        }
+        let capacity = vertices.next_power_of_two();
+        self.vertices = vertex_buffer(device, capacity);
+        self.vertex_capacity = capacity;
+    }
+}
+
+fn vertex_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("scene3d_vertices"),
+        size: capacity * std::mem::size_of::<Vertex>() as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 /// The SDR export preview can repaint alongside the playback bar. Keep the
@@ -59,6 +111,7 @@ struct SceneTarget {
 struct Resolved {
     view: wgpu::TextureView,
     composite: wgpu::BindGroup,
+    scaled: wgpu::BindGroup,
 }
 
 impl SceneRenderer {
@@ -102,22 +155,6 @@ impl SceneRenderer {
             }],
         });
 
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scene3d_uniforms"),
-            size: 96,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene3d_uniforms_bind_group"),
-            layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniforms.as_entire_binding(),
-            }],
-        });
-
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene3d_pipeline_layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
@@ -137,8 +174,15 @@ impl SceneRenderer {
         };
 
         let composite_layout = composite_bind_group_layout(device);
-        let composite = composite_pipeline(device, &composite_layout, target_format, None);
-        let mix_body = composite_pipeline(device, &composite_layout, target_format, Some(samples));
+        let composite = |over| composite_pipeline(device, &composite_layout, target_format, over);
+        let filtering = |filter| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("scene3d_composite_sampler"),
+                mag_filter: filter,
+                min_filter: filter,
+                ..Default::default()
+            })
+        };
         Self {
             lyrics: None,
             solid: build("scene3d_solid", ScenePass::Solid),
@@ -147,22 +191,14 @@ impl SceneRenderer {
             transparent: build("scene3d_transparent", ScenePass::Transparent),
             faded_depth: build("scene3d_faded_depth", ScenePass::FadedDepth),
             faded_colour: build("scene3d_faded_colour", ScenePass::FadedColour),
-            uniforms,
-            bind_group,
-            vertices: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("scene3d_vertices"),
-                size: INITIAL_VERTEX_CAPACITY * std::mem::size_of::<Vertex>() as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            vertex_capacity: INITIAL_VERTEX_CAPACITY,
-            composite,
-            mix_body,
+            streams: std::array::from_fn(|_| Stream::new(device, &bind_group_layout)),
+            composite: composite(Over::Window),
+            scaled: composite(Over::WindowScaled),
+            dissolve: composite(Over::Picture),
+            mix_body: composite(Over::Body(samples)),
+            sampler: filtering(wgpu::FilterMode::Nearest),
+            smooth: filtering(wgpu::FilterMode::Linear),
             composite_layout,
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("scene3d_composite_sampler"),
-                ..Default::default()
-            }),
             target_format,
             targets: [None, None],
             samples,
@@ -178,20 +214,6 @@ impl SceneRenderer {
                 pass.draw(range.clone(), 0..1);
             }
         }
-    }
-
-    fn reserve(&mut self, device: &wgpu::Device, vertices: u64) {
-        if vertices <= self.vertex_capacity {
-            return;
-        }
-        let capacity = vertices.next_power_of_two();
-        self.vertices = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scene3d_vertices"),
-            size: capacity * std::mem::size_of::<Vertex>() as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        self.vertex_capacity = capacity;
     }
 
     fn resize_target(
@@ -227,21 +249,27 @@ impl SceneRenderer {
                 1,
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             );
-            let composite = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("scene3d_composite"),
-                layout: &self.composite_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
-            Resolved { view, composite }
+            let bind = |sampler| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("scene3d_composite"),
+                    layout: &self.composite_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ],
+                })
+            };
+            Resolved {
+                composite: bind(&self.sampler),
+                scaled: bind(&self.smooth),
+                view,
+            }
         };
         if let Some(target) = target.as_mut().filter(|t| t.size == size) {
             if fading {
@@ -295,12 +323,30 @@ fn composite_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// What a resolved scene is drawn over, and how.
+#[derive(Clone, Copy)]
+enum Over {
+    /// egui's own picture, by the scene's alpha.
+    Window,
+    /// The same, at another size than the scene's own.
+    WindowScaled,
+    /// The other slot's scene, by the blend constant. Both are opaque there.
+    Picture,
+    /// The same view without the listener's body, in its own MSAA target.
+    Body(u32),
+}
+
 fn composite_pipeline(
     device: &wgpu::Device,
     bind_group_layout: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
-    mix_samples: Option<u32>,
+    over: Over,
 ) -> wgpu::RenderPipeline {
+    let samples = if let Over::Body(samples) = over {
+        Some(samples)
+    } else {
+        None
+    };
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("scene3d_composite_shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into()),
@@ -310,9 +356,9 @@ fn composite_pipeline(
         bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
-    // The final egui composite is source-over. Between the two POV views
+    // The final egui composite is source-over. Between two whole views
     // interpolate premultiplied RGB and alpha by exactly the same amount.
-    let blend = if mix_samples.is_some() {
+    let blend = if matches!(over, Over::Picture | Over::Body(_)) {
         let mix = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,
             dst_factor: wgpu::BlendFactor::OneMinusConstant,
@@ -335,7 +381,7 @@ fn composite_pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: mix_samples.map(|_| wgpu::DepthStencilState {
+        depth_stencil: samples.map(|_| wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(false),
             depth_compare: Some(wgpu::CompareFunction::Always),
@@ -343,12 +389,16 @@ fn composite_pipeline(
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState {
-            count: mix_samples.unwrap_or(1),
+            count: samples.unwrap_or(1),
             ..Default::default()
         },
         fragment: Some(wgpu::FragmentState {
             module: &module,
-            entry_point: Some("fragment_main"),
+            entry_point: Some(if matches!(over, Over::WindowScaled) {
+                "fragment_scaled"
+            } else {
+                "fragment_main"
+            }),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
                 blend: Some(blend),
@@ -464,6 +514,8 @@ fn build_pipeline(
 /// One frame's geometry, handed to egui as a paint callback.
 pub struct SceneCallback {
     slot: TargetSlot,
+    /// How much of the picture under it this one covers, from its own ground.
+    dissolve: Option<(f32, eframe::egui::Color32)>,
     body_fade: Option<BodyFade>,
     lyrics: Option<crate::lyrics::layout::Frame>,
     rect: eframe::egui::Rect,
@@ -527,6 +579,7 @@ impl SceneCallback {
 
         Self {
             slot: TargetSlot::Scene,
+            dissolve: None,
             body_fade: mesh.body_fade,
             lyrics: None,
             rect: eframe::egui::Rect::NOTHING,
@@ -553,6 +606,13 @@ impl SceneCallback {
     #[must_use]
     pub fn for_thumbnail(mut self) -> Self {
         self.slot = TargetSlot::Thumbnail;
+        self
+    }
+
+    /// Draw this scene on `ground` over what is there, `amount` of the way.
+    #[must_use]
+    pub fn dissolving(mut self, amount: f32, ground: eframe::egui::Color32) -> Self {
+        self.dissolve = Some((amount.clamp(0., 1.), ground));
         self
     }
 
@@ -599,7 +659,17 @@ impl SceneCallback {
         clear: wgpu::Color,
         highlights: Highlights,
     ) -> wgpu::TextureView {
-        renderer.reserve(device, self.vertices.len() as u64);
+        let stream = &mut renderer.streams[self.slot as usize];
+        stream.reserve(device, self.vertices.len() as u64);
+        queue.write_buffer(&stream.uniforms, 64, bytemuck::bytes_of(&highlights));
+        queue.write_buffer(
+            &stream.uniforms,
+            0,
+            bytemuck::cast_slice(&self.view_projection),
+        );
+        if !self.vertices.is_empty() {
+            queue.write_buffer(&stream.vertices, 0, bytemuck::cast_slice(&self.vertices));
+        }
         renderer.resize_target(device, size, self.slot, self.body_fade.is_some());
         if let Some(frame) = &self.lyrics {
             renderer
@@ -612,15 +682,6 @@ impl SceneCallback {
                     )
                 })
                 .prepare(frame, device, queue, viewport);
-        }
-        queue.write_buffer(&renderer.uniforms, 64, bytemuck::bytes_of(&highlights));
-        queue.write_buffer(
-            &renderer.uniforms,
-            0,
-            bytemuck::cast_slice(&self.view_projection),
-        );
-        if !self.vertices.is_empty() {
-            queue.write_buffer(&renderer.vertices, 0, bytemuck::cast_slice(&self.vertices));
         }
         let target = renderer.targets[self.slot as usize]
             .as_ref()
@@ -668,8 +729,9 @@ impl SceneCallback {
             pass.set_viewport(0., top, viewport[0], height, 0., 1.);
         };
         scene_viewport(pass);
-        pass.set_bind_group(0, &renderer.bind_group, &[]);
-        pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+        let stream = &renderer.streams[self.slot as usize];
+        pass.set_bind_group(0, &stream.bind_group, &[]);
+        pass.set_vertex_buffer(0, stream.vertices.slice(..));
         let mut solid = self.solid.clone();
         if let Some(body) = omit_body {
             solid.start = u32::try_from(body.solid_vertices).expect("bounded listener mesh");
@@ -698,8 +760,8 @@ impl SceneCallback {
         }
         let clothing = omit_body.is_none() && !self.transparent.is_empty();
         if !self.faded_objects.is_empty() || clothing {
-            pass.set_bind_group(0, &renderer.bind_group, &[]);
-            pass.set_vertex_buffer(0, renderer.vertices.slice(..));
+            pass.set_bind_group(0, &stream.bind_group, &[]);
+            pass.set_vertex_buffer(0, stream.vertices.slice(..));
         }
         renderer.draw_faded(pass, &self.faded_objects);
         if clothing {
@@ -766,6 +828,11 @@ impl CallbackTrait for SceneCallback {
                 screen_descriptor,
                 device.limits().max_texture_dimension_2d,
             );
+            let clear = self
+                .dissolve
+                .map_or(wgpu::Color::TRANSPARENT, |(_, ground)| {
+                    clear_colour(ground, renderer.target_format)
+                });
             self.record(
                 renderer,
                 device,
@@ -773,7 +840,7 @@ impl CallbackTrait for SceneCallback {
                 encoder,
                 size,
                 [size[0] as f32, size[1] as f32],
-                wgpu::Color::TRANSPARENT,
+                clear,
                 Highlights::default(),
             );
         }
@@ -782,7 +849,7 @@ impl CallbackTrait for SceneCallback {
 
     fn paint(
         &self,
-        _info: eframe::egui::PaintCallbackInfo,
+        info: eframe::egui::PaintCallbackInfo,
         render_pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
@@ -790,11 +857,39 @@ impl CallbackTrait for SceneCallback {
             return;
         };
         if let Some(target) = &renderer.targets[self.slot as usize] {
-            render_pass.set_pipeline(&renderer.composite);
-            render_pass.set_bind_group(0, &target.scene.composite, &[]);
+            // A passage between two pages shows the whole view in a rectangle
+            // of another size than the one it was recorded for.
+            let viewport = info.viewport_in_pixels();
+            let size = [viewport.width_px, viewport.height_px].map(i64::from);
+            let (over, picture) = if size == target.size.map(i64::from) {
+                (&renderer.composite, &target.scene.composite)
+            } else {
+                (&renderer.scaled, &target.scene.scaled)
+            };
+            if let Some((amount, _)) = self.dissolve {
+                let [r, g, b, a] = [f64::from(amount); 4];
+                render_pass.set_pipeline(&renderer.dissolve);
+                render_pass.set_blend_constant(wgpu::Color { r, g, b, a });
+            } else {
+                render_pass.set_pipeline(over);
+            }
+            render_pass.set_bind_group(0, picture, &[]);
             render_pass.draw(0..3, 0..1);
         }
     }
+}
+
+/// An opaque ground for a target of this format. A gamma framebuffer takes
+/// the colour's bytes as they are.
+fn clear_colour(colour: eframe::egui::Color32, format: wgpu::TextureFormat) -> wgpu::Color {
+    let linear = format.is_srgb() || format == wgpu::TextureFormat::Rgba16Float;
+    let [r, g, b, _] = if linear {
+        eframe::egui::Rgba::from(colour).to_array()
+    } else {
+        colour.to_normalized_gamma_f32()
+    }
+    .map(f64::from);
+    wgpu::Color { r, g, b, a: 1. }
 }
 
 #[cfg(test)]

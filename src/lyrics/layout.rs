@@ -121,6 +121,14 @@ const ARRIVE: f32 = 320.;
 const EDGE: f32 = 0.006;
 const FADE_TOP: f32 = 0.060;
 const FADE_BOTTOM: f32 = 0.042;
+/// The slot of the cover on a screen that also has the lyrics, the space on
+/// either side of the names beside it, and where their column ends.
+const BESIDE: Rect = Rect {
+    min: pos2(0.022, 0.10),
+    max: pos2(0.207, 0.90),
+};
+pub(super) const BESIDE_GAP: f32 = 0.014;
+pub(super) const BESIDE_END: f32 = 0.376;
 /// The album's share of a portrait page once the list has opened.
 pub(super) const ALBUM_HEADER: f32 = 0.345;
 /// Objects that made way for the lyrics stay away through a rest shorter than
@@ -148,6 +156,15 @@ struct Setting {
 }
 
 impl Setting {
+    /// The two slots of a display that shows one line at a time.
+    const DOUBLE: Self = Self {
+        full: 0.,
+        margin: 0.,
+        share: 1.,
+        pitch: 0.,
+        anchor: 0.,
+    };
+
     /// The original or the translation of a line, `away` places from the
     /// current one. `room` is how far the original has moved up for the other.
     fn row(self, sub: bool, room: f32, away: f32) -> Rect {
@@ -206,6 +223,9 @@ pub struct Frame {
     pub video_card: Option<Rect>,
     pub aspect: f32,
     pub rows: Vec<Row>,
+    /// The line that a list has reached. The rows of a double line each belong
+    /// to their own.
+    reached: Option<usize>,
     /// Where the lines of a wall or a page begin: below the cover, if that is
     /// above them.
     list_top: f32,
@@ -395,6 +415,7 @@ impl Frame {
             video_card,
             aspect,
             rows: Vec::new(),
+            reached: None,
             list_top: 0.,
             line_place: None,
             browse,
@@ -633,11 +654,10 @@ impl Frame {
         if compact {
             let side = self.compact_side();
             let stacked = fit(rect(0.02, 0.065, 0.26, 0.50));
-            let slot = rect(0.022, 0.10, 0.185, 0.80);
-            let fitted = fit(slot);
+            let fitted = fit(BESIDE);
             // Its mount stands against the left end of the slot.
             let left = self.mount(fitted)[0].left();
-            let beside = fitted.translate(vec2(slot.left() - left, 0.));
+            let beside = fitted.translate(vec2(BESIDE.left() - left, 0.));
             cover = stacked
                 .lerp_towards(&beside, side)
                 .lerp_towards(&cover, full);
@@ -651,6 +671,24 @@ impl Frame {
         self.cover = Some(cover);
         (margin * (1. - above), ALBUM_HEADER * full * above)
     }
+    /// The column that a cover leaves for the names beside it on a screen of
+    /// the usual shape, and the height of the cover with its mount, both in
+    /// parts of the screen's width.
+    pub(super) fn usual_column(&self) -> Vec2 {
+        const ASPECT: f32 = 5.;
+        let picture = self.assets.art.as_ref().map_or([1; 2], |art| art.size);
+        let reach = Pose {
+            page: 0.,
+            ..self.pose
+        }
+        .mount()[2];
+        let cover = mounted(picture, BESIDE, ASPECT, reach);
+        let longer = cover.height().max(cover.width() * ASPECT);
+        let whole = cover.size() + vec2(1. / ASPECT, 1.) * 2. * longer * reach;
+        let left = BESIDE.left() + whole.x + BESIDE_GAP;
+        vec2(BESIDE_END - left, whole.y / ASPECT)
+    }
+
     /// What is left at `now` of a step the list began at some time. It sets
     /// off quickly and settles.
     fn ahead(&self, began: i64, now: i64) -> f32 {
@@ -699,6 +737,7 @@ impl Frame {
         let (margin, top) = self.reserve_cover();
         self.list_top = top;
         self.line_place = None;
+        self.reached = None;
         self.rows.clear();
         let Some(doc) = &self.assets.lyrics else {
             return;
@@ -758,6 +797,7 @@ impl Frame {
         let place = place.expand2(vec2(0., EDGE * share * setting.full));
         self.line_place = Some((place, self.kept_clear(doc, delay)));
         if self.pose.full > 0. {
+            self.reached = Some(doc.nonempty[cursor]);
             self.rows = self.list(doc, cursor, active, paired, setting);
         } else {
             self.double_lines(active, paired, setting, delay);
@@ -772,24 +812,16 @@ impl Frame {
             return 1.;
         }
         let (begun, coming) = doc.nonempty.split_at(doc.started(self.ms));
-        let mut over = begun.last().and_then(|&i| doc.lines[i].end);
-        // A delayed translation can outlast even a short untranslated
-        // line that followed it. Only inspect cues within the delay.
-        if delay > 0
-            && let Some(end) = over
-        {
-            for &i in begun.iter().rev() {
-                let line = &doc.lines[i];
-                let Some(stop) = line.end else { break };
-                if stop + delay <= end {
-                    break;
-                }
-                if !line.translation.is_empty() {
-                    over = Some(stop + delay);
-                    break;
-                }
-            }
-        }
+        // A delayed translation leaves that much later than its line.
+        let over = begun.last().and_then(|&i| {
+            let line = &doc.lines[i];
+            let late = if line.translation.is_empty() {
+                0
+            } else {
+                delay
+            };
+            line.end.map(|end| end + late)
+        });
         let next = coming.first().map(|&i| doc.lines[i].start);
         if let (Some(over), Some(next)) = (over, next)
             && next.saturating_sub(over) < REST
@@ -896,6 +928,9 @@ impl Frame {
             current.or_else(|| keep.then(|| doc.context_line(clock)))
         };
         let has_translation = |i: usize| !doc.lines[i].translation.is_empty();
+        // Every row has the slot of its own line from its first moment to its
+        // last. The other row changes before it or after it.
+        let slot = |sub, i| setting.row(sub, f32::from(paired && has_translation(i)), 0.);
         let main = cue(self.ms, active);
         let delayed_ms = self.ms.saturating_sub(delay);
         let delayed = if paired && doc.timed {
@@ -903,14 +938,18 @@ impl Frame {
         } else {
             active
         };
+        // A line without a translation has both slots to itself. The last
+        // translation makes way for it at once.
+        let alone_since = |i: usize| {
+            let begun = &doc.nonempty[..doc.started(self.ms)];
+            let mut later = begun.iter().rev().take_while(|&&later| later > i);
+            doc.timed && later.any(|&later| !has_translation(later))
+        };
         let secondary = if paired {
-            cue(delayed_ms, delayed).filter(|&i| has_translation(i))
+            cue(delayed_ms, delayed).filter(|&i| has_translation(i) && !alone_since(i))
         } else {
             None
         };
-        // Both rows share the two slots until the previous translation has
-        // left. Reserve them early for a translation that has yet to arrive.
-        let pair = secondary.is_some() || (paired && main.is_some_and(has_translation));
         for (sub, clock, current, index) in [
             (false, self.ms, active, main),
             (true, delayed_ms, delayed, secondary),
@@ -954,7 +993,7 @@ impl Frame {
             }
             let row = Row {
                 index: i,
-                area: setting.row(sub, f32::from(pair), 0.),
+                area: slot(sub, i),
                 active: current.is_some(),
                 translated,
                 alpha: if current.is_some() { 1. } else { 0.65 },
@@ -972,6 +1011,7 @@ impl Frame {
             {
                 self.rows.push(Row {
                     index: previous,
+                    area: slot(sub, previous),
                     translated: use_translation(previous),
                     active: false,
                     outgoing: true,
@@ -984,6 +1024,31 @@ impl Frame {
     }
 }
 
+impl Frame {
+    /// What a line of subtitles says while it is sung, each text with its slot.
+    pub(super) fn caption(&self, line: usize) -> [Option<(&str, Rect)>; 2] {
+        let Some(line) = self.assets.lyrics.as_ref().map(|doc| &doc.lines[line]) else {
+            return [None; 2];
+        };
+        let (text, translation) = (line.text.as_str(), line.translation.as_str());
+        let slot = |sub, room| Setting::DOUBLE.row(sub, room, 0.);
+        match self.style.translation {
+            _ if translation.is_empty() => [Some((text, slot(false, 0.))), None],
+            Translation::None => [Some((text, slot(false, 0.))), None],
+            Translation::Only => [Some((translation, slot(false, 0.))), None],
+            Translation::All | Translation::Current => [
+                Some((text, slot(false, 1.))),
+                Some((translation, slot(true, 1.))),
+            ],
+        }
+    }
+
+    /// The line by which a row is centred on the card of the subtitles.
+    pub(super) fn caption_of(&self, row: &Row) -> usize {
+        self.reached.unwrap_or(row.index)
+    }
+}
+
 impl Row {
     pub fn text<'a>(&self, frame: &'a Frame) -> &'a str {
         let line = &frame.assets.lyrics.as_ref().unwrap().lines[self.index];
@@ -993,15 +1058,17 @@ impl Row {
             &line.text
         }
     }
-    pub fn shift(self, effect: Effect) -> Vec2 {
-        if effect == Effect::Slide {
-            vec2(
-                0.,
-                self.area.height()
-                    * (1. - (self.phase * 15.).floor() / 15. - f32::from(self.outgoing)),
+    /// A slide divides the display at one moving edge. Each row moves only
+    /// while that edge crosses its own slot, even if the slots differ in size.
+    pub(super) fn slide(self, edge: f32) -> (Vec2, Rect) {
+        let edge = edge.clamp(self.area.top(), self.area.bottom());
+        if self.outgoing {
+            (
+                vec2(0., edge - self.area.bottom()),
+                self.area.with_max_y(edge),
             )
         } else {
-            Vec2::ZERO
+            (vec2(0., edge - self.area.top()), self.area.with_min_y(edge))
         }
     }
 }
@@ -1111,7 +1178,7 @@ mod tests {
     }
 
     #[test]
-    fn delayed_translation_keeps_its_slot_across_a_line_without_translation() {
+    fn a_line_without_a_translation_has_both_slots_from_the_start() {
         let assets = partially_translated_song();
         for mode in [Mode::Subtitles, Mode::Screen] {
             for effect in [Effect::Cut, Effect::Slide] {
@@ -1121,35 +1188,59 @@ mod tests {
                     ..Default::default()
                 };
                 let sample = |ms| Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
-                for ms in [3000, 3100, 3179] {
+                let first = sample(2999);
+                assert!(first.rows.iter().any(|r| r.text(&first) == "one"));
+                for ms in [3000, 3100, 3179, 3180, 5000] {
                     let f = sample(ms);
-                    let sub = f.rows.iter().find(|r| r.translated).unwrap();
-                    assert_eq!(sub.text(&f), "one");
-                    assert!(f.rows.iter().any(|r| r.text(&f) == "solo"));
-                    assert!(
-                        f.rows
-                            .iter()
-                            .filter(|r| !r.translated)
-                            .all(|r| r.area.bottom() < sub.area.top())
-                    );
+                    assert!(f.rows.iter().all(|r| !r.translated), "{ms}");
+                    let solo = f.rows.iter().find(|r| !r.outgoing).unwrap();
+                    assert_eq!(solo.text(&f), "solo");
+                    assert!((solo.area.center().y - 0.5).abs() < 1e-6);
+                    // The line before it leaves from where it was.
+                    for old in f.rows.iter().filter(|r| r.outgoing) {
+                        assert_eq!(old.text(&f), "first");
+                        assert_eq!(old.area, first.rows[0].area);
+                    }
                 }
-                let solo = sample(3180);
-                assert!(
-                    solo.rows
-                        .iter()
-                        .all(|r| !r.translated && (r.area.center().y - 0.5).abs() < 1e-6)
-                );
                 let waiting = sample(6100);
+                let mut old = waiting.rows.iter().filter(|r| r.outgoing);
+                assert!(old.all(|r| r.area == sample(5000).rows[0].area));
                 assert!(
                     waiting
                         .rows
                         .iter()
+                        .filter(|r| !r.outgoing)
                         .all(|r| !r.translated && r.area.center().y < 0.5)
                 );
                 let both = sample(6280);
                 assert!(both.rows.iter().any(|r| r.text(&both) == "three"));
                 assert!(both.rows.iter().all(|r| !r.text(&both).is_empty()));
             }
+        }
+    }
+
+    #[test]
+    fn a_translation_does_not_come_back_after_a_short_line_without_one() {
+        let assets = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(
+                b"[00:01]one\n[00:01]eins\n[00:02]la\n[00:02.100]two\n[00:02.100]zwei",
+            ),
+            ..Default::default()
+        });
+        let style = Style {
+            delay: 600,
+            effect: Effect::Cut,
+            ..Default::default()
+        };
+        for ms in (1_600..4_000).step_by(20) {
+            let f = Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
+            let translation = f.rows.iter().find(|r| r.translated).map(|r| r.text(&f));
+            let expected = match ms {
+                ..2_000 => Some("eins"),
+                2_000..2_700 => None,
+                _ => Some("zwei"),
+            };
+            assert_eq!(translation, expected, "{ms}");
         }
     }
 

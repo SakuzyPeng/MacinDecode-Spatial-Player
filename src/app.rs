@@ -38,6 +38,7 @@ pub(crate) mod listener_view;
 mod lyric_ui;
 pub(crate) mod meter_paint;
 mod mount;
+mod passage;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod diagnostics;
@@ -93,6 +94,7 @@ pub struct PlayerApp {
     cursor: Option<PlaybackCursor>,
     playlist_ui: playlist_ui::State,
     shell: shell::Shell,
+    passage: passage::Passage,
     covers: crate::cover_textures::CoverTextures,
     board: mount::Board,
     file_picker: Option<library_integration::FilePick>,
@@ -966,6 +968,7 @@ impl PlayerApp {
             cursor: None,
             playlist_ui: playlist_ui::State::default(),
             shell: shell::Shell::default(),
+            passage: passage::Passage::default(),
             covers,
             board: mount::Board::default(),
             file_picker: None,
@@ -2871,7 +2874,13 @@ impl PlayerApp {
                         .layout(Layout::top_down(Align::Min)),
                 );
                 self.draw_stage(&mut stage, &decoder, mirror_frame, target_room);
+                let handle = passage::here(&context);
                 self.stage_column_handle(ui, area, collapsed);
+                let parts = &mut self.passage.parts;
+                parts.handle = handle..passage::here(&context);
+                if let Some(surface) = &mut parts.surface {
+                    surface.notes.end = handle;
+                }
             });
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
@@ -3115,7 +3124,7 @@ impl PlayerApp {
                     }
                     if menu::item(ui, &tr::stage_visual_settings()).clicked() {
                         self.select_settings_section(settings_window::SettingsSection::Visual);
-                        self.shell.open(shell::Page::Settings);
+                        self.shell.ask(shell::Page::Settings);
                         ui.close();
                     }
                     if warning {
@@ -3181,6 +3190,7 @@ impl PlayerApp {
         let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
         let mut surround = outer;
         surround.max.y = rect.bottom() + inset;
+        let ground = passage::here(ui.ctx());
         ui.painter().rect(
             surround,
             0.,
@@ -3315,6 +3325,7 @@ impl PlayerApp {
         if !page && self.camera.is_listener() && camera_response.double_clicked() && !on_display {
             self.reset_listener_view(ui.ctx());
         }
+        let picture = passage::here(ui.ctx());
         if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
             if page {
                 self.scene_mesh.clear();
@@ -3362,6 +3373,15 @@ impl PlayerApp {
                 ui.painter().add(callback.into_shape(canvas));
             }
         }
+        let notes = passage::here(ui.ctx());
+        self.passage.parts.surface = Some(passage::Surface {
+            outer,
+            framed: surround,
+            view: rect,
+            ground: ground..picture,
+            picture: picture..notes,
+            notes: notes..notes,
+        });
 
         self.lyric_return_button(ui, listener_view::beside_plan(canvas, rect, &self.camera));
         self.lyrics.draw_notice(ui, canvas);
@@ -3429,20 +3449,20 @@ impl PlayerApp {
     }
 
     /// The playback bar's live thumbnail: the scene the stage would show, at a
-    /// fixed view, from the frame this pass read. `false` when there is
-    /// nothing live to draw and the cover should stand in.
-    pub(super) fn draw_stage_thumbnail(
+    /// fixed view, from the frame this pass read. `None` when there is nothing
+    /// live to draw and the cover should stand in. `passing` is for the picture
+    /// that grows into the stage: its view, and how much of what is under it it
+    /// covers.
+    pub(super) fn stage_thumbnail(
         &mut self,
-        painter: &egui::Painter,
         rect: egui::Rect,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
-    ) -> bool {
-        let Some(frame) = mirror_frame else {
-            return false;
-        };
+        passing: Option<(scene3d::camera::Camera, f32)>,
+    ) -> Option<egui::Shape> {
+        let frame = mirror_frame?;
         let lfe_count = frame.lfes().count();
         if !self.scene_renderer_ready || (frame.objects().is_empty() && lfe_count == 0) {
-            return false;
+            return None;
         }
         let pose = self.output.head_snapshot().pose;
         let frame = (*frame).in_world_space(pose);
@@ -3454,19 +3474,22 @@ impl PlayerApp {
         for (slot, object) in objects.iter_mut().enumerate().take(count) {
             *object = self.scene_object(&frame, slot, levels, false);
         }
-        let camera = scene3d::thumbnail::camera();
+        let camera = passing.map_or_else(scene3d::thumbnail::camera, |(view, _)| view);
         scene3d::scene::build(
             &mut self.thumbnail_mesh,
             &camera,
             rect.size(),
             scene3d::thumbnail::input(&objects[..count], lfe_levels, pose),
         );
-        let callback = scene3d::gpu::SceneCallback::new(
+        let mut callback = scene3d::gpu::SceneCallback::new(
             &self.thumbnail_mesh,
             camera.view_projection(rect.width() / rect.height()),
-        );
-        painter.add(callback.for_thumbnail().into_shape(rect));
-        true
+        )
+        .for_thumbnail();
+        if let Some((_, amount)) = passing {
+            callback = callback.dissolving(amount, theme::STAGE);
+        }
+        Some(callback.into_shape(rect))
     }
 
     /// Live camera state, bottom-left of the stage.
@@ -4040,17 +4063,7 @@ impl eframe::App for PlayerApp {
         // reads the focus this key was typed against.
         self.read_keys(&context);
         let mirror_frame = self.read_stage();
-        if self.shell.page == shell::Page::Stage {
-            self.draw_stage_column(root, mirror_frame.as_ref());
-            self.draw_meter_bank(root, mirror_frame.as_ref());
-            self.draw_scene(root, mirror_frame.as_ref());
-            self.file_dialog(&context);
-        } else {
-            self.draw_rail(root);
-            self.draw_playback_bar(root, mirror_frame.as_ref());
-            self.draw_queue(root);
-            self.draw_page(root);
-        }
+        self.draw_pages(root, mirror_frame.as_ref());
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
         #[cfg(video_export)]

@@ -664,6 +664,14 @@ impl Camera {
             .clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
     }
 
+    /// The orthographic view with this many times its height.
+    #[must_use]
+    pub fn reaching(mut self, times: f32) -> Self {
+        self.ortho_height =
+            (self.ortho_height * times).clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
+        self
+    }
+
     /// Pan the view target within the view plane, by a drag in egui points.
     ///
     /// Scaled by the orthographic height so the scene tracks the cursor at any
