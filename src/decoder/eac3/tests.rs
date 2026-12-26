@@ -450,6 +450,26 @@ fn unbound_bed_plays_the_full_i0_presentation() {
         field == "I0 compatibility playback"
             && reason == "OpenJOC does not admit object binding for this carrier profile"
     }));
+    // The report says what the carrier looked like, enough to describe it upstream.
+    for (name, expected) in [
+        (
+            "Binding refused because",
+            "OAMD elements are not exactly one object element and one opaque warp=3 trim element",
+        ),
+        ("OAMD elements", "1: objects; 2: trim, warp None"),
+        ("OAMD objects", "12 bed or ISF, 0 dynamic"),
+        (
+            "OAMD strict parse",
+            "OAMD object count mismatch: declared 12, described 0",
+        ),
+        ("OAMD sample offset", "None"),
+    ] {
+        let value = report.fields.iter().find(|(field, _)| field == name);
+        assert_eq!(value.map(|(_, value)| value.as_str()), Some(expected));
+    }
+    assert!(report.fields.iter().any(|(field, value)| {
+        field == "JOC carrier deviations" && value.contains("JOC codecdatae=0 (ETSI 1)")
+    }));
     let mut player = DecoderController::new();
     player.ensure_open(&path);
     let mut end = 0;

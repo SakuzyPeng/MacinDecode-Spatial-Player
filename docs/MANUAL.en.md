@@ -1408,6 +1408,13 @@ with a 1,312-sample OAMD offset. For these the player relaxes the object binding
 correspondence between reconstructed PCM rows and OAMD dynamic objects is not yet validated by OpenJOC. If
 object positions and sound disagree, check this row first.
 
+**When object binding is refused**, **I0 compatibility playback** reads `OpenJOC does not admit object binding
+for this carrier profile` and more rows below it describe the stream: **Binding refused because** (the rule it
+failed), **OAMD elements** (which elements it carries), **OAMD objects** (how many are bed or ISF and how many are
+dynamic), **OAMD strict parse** (the result under strict ETSI syntax), **OAMD sample offset** and **JOC carrier
+deviations** (carrier fields that differ from what ETSI requires). They describe the metadata's structure and
+contain no audio. Copy them into a problem report; the file itself is usually not needed.
+
 **Seeking**: an MP4 can be dragged as soon as it opens; a raw stream needs its access units counted first,
 and the timeline unlocks when the duration appears. Channel and I0 modes restore filter history from the
 access unit before the target and land almost at once. JOC object mode can also start near the target when

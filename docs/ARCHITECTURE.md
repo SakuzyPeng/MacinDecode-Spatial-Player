@@ -525,6 +525,8 @@ E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，
 - **JOC objects**：重建行先经 OpenJOC 的绑定分类器确认与 OAMD 动态对象的对应关系，再作为对象输出，另带独立 LFE；
 - **E-AC-3 channels**：普通 E-AC-3，按声道输出 PCM；
 - **JOC compatibility**：首个访问单元的 JOC 对象无法绑定时，整轨改用独立子流 I0（通常为 5.1），并记录原因。
+  分类器拒绝载体时，`eac3/refusal.rs` 另把 OAMD 元素构成、对象数量、严格解析结果、样本偏移和载体偏差写进检查报告，
+  供向上游反馈。它只描述拒绝结果，不参与准入判断；是否支持新的载体由 OpenJOC 验证。
 
 三种模式都将 OpenJOC 的动态范围控制设为 `DynamicRangeControl::Disabled`，也不应用对白归一化（`dialnorm`）。
 对象模式保留 OAMD 中的对象增益。QMF 输出比元数据晚到，`objects.rs` 保留每个逻辑 AU 的对象控制，

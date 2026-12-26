@@ -1,7 +1,7 @@
 //! Bind reconstructed rows only after `OpenJOC` has admitted their OAMD identities.
 //! The QMF output arrives later than its metadata. Retain each logical AU's
 //! object controls until the upstream timeline releases its samples.
-use super::{Result, samples};
+use super::{Result, refusal::Refusal, samples};
 use crate::backend::{ScreenCoordinates, ScreenGeometry};
 use crate::decoder::{
     DecodedSceneBlock, FIELD_ACTIVE, FIELD_GAIN, FIELD_POSITION, FIELD_SCREEN_FACTOR, SceneLfePcm,
@@ -416,7 +416,7 @@ fn admit_metadata(parsed: &ParsedJocAccessUnit) -> Result<Admitted> {
     ) {
         BindingCodecProfile::EAc3JocObservedOrdinaryCompatWarp3
     } else {
-        return Err("OpenJOC does not admit object binding for this carrier profile".into());
+        return Err(Refusal::new(&metadata, oamd.parsed(), syntax).into());
     };
     Ok((metadata, oamd, syntax, relaxed_profile, true))
 }

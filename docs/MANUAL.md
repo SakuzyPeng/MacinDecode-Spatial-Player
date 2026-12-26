@@ -1106,6 +1106,11 @@ Windows 对象直通优先为 22 个主声道各申请一个动态对象。如�
 或者带 1,312 样本 OAMD 偏移的旧版 Flat 7.1。这两类由播放器放宽了对象绑定检查，重建 PCM 行与 OAMD 动态对象的对应关系尚未经
 OpenJOC 验证。听到对象位置与声音不符时，先看这一行。
 
+**对象绑定被拒绝时**，**I0 compatibility playback** 写 `OpenJOC does not admit object binding for this carrier profile`，下面多出几行说明这条码流的样子：
+**Binding refused because**（具体卡在哪一条规则）、**OAMD elements**（元素构成）、**OAMD objects**（声床或 ISF 与动态对象的数量）、
+**OAMD strict parse**（按 ETSI 严格语法解析的结果）、**OAMD sample offset** 和 **JOC carrier deviations**（与 ETSI 要求不同的载体字段）。
+这几行只描述元数据结构，不含音频内容。报告问题时请连同它们一起复制，通常不必提供原文件。
+
 **跳转**：MP4 打开即可拖动；裸流要先数完访问单元，时长出现后才能拖动。声道和 I0 模式用目标前一个访问单元恢复滤波器历史，
 几乎立即到位。JOC 对象模式遇到连续完整的对象更新时也能直接从目标附近开始；遇到沿用旧混音系数或跨帧渐变的内容，播放器从
 后台逐步建立的内存检查点恢复，所以首次跳到检查点还没覆盖的位置可能要多等一会儿。中途解码失败会显示出错的访问单元和时间。
