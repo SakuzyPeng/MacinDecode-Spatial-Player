@@ -35,10 +35,16 @@ impl Refusal {
             openjoc_api::classify_binding_codec_profile(joc, syntax, deviations, true)
                 != BindingCodecProfile::Unsupported
                 || openjoc_api::admits_relaxed_compat_subset(joc, syntax, deviations, true);
-        let cause = if elements_at_fault {
-            "OAMD elements are not exactly one object element and one opaque warp=3 trim element"
-        } else {
+        let cause = if !elements_at_fault {
             "Carrier deviations are outside the OpenJOC compatibility profile"
+        } else if oamd.elements.iter().any(|entry| {
+            // The parser accepts an explicit zero. The binding classifier requires absence.
+            matches!(&entry.element, OamdElement::OpaqueObservedKnownElement(trim)
+                if trim.alternate_data_id.is_some())
+        }) {
+            "Opaque warp=3 trim must omit alternate_data_id"
+        } else {
+            "OAMD elements are not exactly one object element and one opaque warp=3 trim element"
         };
         let strict =
             ParsedOamdProof::parse_with_config(&metadata.oamd, OamdDecoderConfig::default())
@@ -86,7 +92,7 @@ impl Refusal {
 
 fn element(metadata: &OamdElementMetadata) -> String {
     let id = metadata.id;
-    match &metadata.element {
+    let description = match &metadata.element {
         OamdElement::Objects(_) => format!("{id}: objects"),
         OamdElement::Trim(trim) => format!("{id}: trim, warp {:?}", trim.warp_mode),
         OamdElement::OpaqueObservedKnownElement(opaque) => {
@@ -94,6 +100,10 @@ fn element(metadata: &OamdElementMetadata) -> String {
         }
         OamdElement::Extended(_) => format!("{id}: extended objects"),
         OamdElement::Unknown(bits) => format!("{id}: unknown, {} bits", bits.bit_len),
+    };
+    match metadata.alternate_data_id {
+        Some(alternate) => format!("{description}, alternate_data_id={alternate}"),
+        None => description,
     }
 }
 
