@@ -20,6 +20,9 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
     let (mut app, ctx) = open(dir.path());
     crate::theme::install(&ctx);
     settle(&mut app, &ctx);
+    // A build without a decoder says so after a second, in one more row of
+    // the table. On a busy machine this test takes longer than that.
+    app.status = StatusLine::quiet();
     app.shell.enter_stage();
     app.preferences.lyrics.style.mode = crate::lyrics::Mode::Off;
     let key = app.decoder.playback_key();
