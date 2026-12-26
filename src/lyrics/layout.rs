@@ -198,7 +198,7 @@ pub struct Frame {
     pub rows: Vec<Row>,
     /// Where the lines of a wall or a page begin: below the cover, if that is
     /// above them.
-    pub(super) list_top: f32,
+    list_top: f32,
     /// The place of the current line, and how far objects have to make way for
     /// it. It stays where it is while the lines move through it.
     line_place: Option<(Rect, f32)>,
@@ -444,6 +444,9 @@ impl Frame {
             canvas.size() * self.scene_uv.size(),
         )
     }
+    pub(super) fn list_clip(&self) -> Rect {
+        rect(0., self.list_top, 1., 1. - self.list_top)
+    }
     pub fn hit(&self, point: Pos2, stage: Rect) -> Option<Target> {
         if !self.visible || self.display_alpha() < 0.2 {
             return None;
@@ -459,6 +462,9 @@ impl Frame {
             return Some(Target::Cover);
         }
         let p = self.plane.unproject(point, stage)?;
+        if !self.list_clip().contains(p) {
+            return None;
+        }
         self.rows
             .iter()
             .find(|r| r.area.contains(p) && r.alpha > 0.2 && !r.outgoing)

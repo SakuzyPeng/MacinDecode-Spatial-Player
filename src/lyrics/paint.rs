@@ -482,7 +482,7 @@ impl Batch<'_> {
             );
         }
     }
-    fn marker(&mut self, area: Rect, colour: [f32; 3]) {
+    fn marker(&mut self, area: Rect, colour: [f32; 3], clip: Rect) {
         let h = (area.height() / 15.).min(area.left() * self.plane.aspect / 12.);
         let w = h / self.plane.aspect;
         for r in 0..9 {
@@ -494,7 +494,8 @@ impl Batch<'_> {
                     area.center().y + (r as f32 - 4.5) * h,
                     (8. - d as f32 - lead) * w,
                     h,
-                ),
+                )
+                .intersect(clip),
                 colour,
             );
         }
@@ -586,7 +587,7 @@ impl Batch<'_> {
         let mut clip = row
             .area
             .expand2(vec2(0., 0.35 * row.area.height()))
-            .intersect(rect(0., frame.list_top, 1., 1. - frame.list_top));
+            .intersect(frame.list_clip());
         if fx == Effect::Slide && row.phase < 1. {
             clip = row.area;
         }
@@ -621,7 +622,7 @@ impl Batch<'_> {
             self.alpha *= full * row.lit;
             let mut marker = row.area;
             marker.min.x = origin.x;
-            self.marker(marker, highlight);
+            self.marker(marker, highlight, frame.list_clip());
             self.alpha = row.alpha * frame.display_alpha();
         }
         for (i, glyph) in glyphs.iter().enumerate() {
@@ -771,7 +772,10 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
             // Paint on the display plane so the highlight tracks the wall
             // through perspective, including the translation below the line.
             batch.alpha = frame.display_alpha() * if dark { 0.22 } else { 0.13 };
-            batch.solid(bounds.expand(0.008).intersect(area), srgb(theme::ACCENT));
+            batch.solid(
+                bounds.expand(0.008).intersect(frame.list_clip()),
+                srgb(theme::ACCENT),
+            );
         }
         let start = batch.vertices.len();
         for &row in &frame.rows {
@@ -965,8 +969,14 @@ mod tests {
     #[test]
     fn lines_leaving_a_narrow_page_never_run_into_the_cover_above_them() {
         use crate::lyrics::{Mode, TrackArtwork};
+        // A burst of short lines carries an arrow past the top while lit.
         let lyrics = (0..9)
-            .map(|i| format!("[00:{:02}]line {i}\n[00:{:02}]Zeile {i}\n", 2 * i, 2 * i))
+            .map(|i| 60 * i)
+            .chain((1..9).map(|i| 2000 * i))
+            .map(|ms| {
+                let stamp = format!("[00:{:02}.{:03}]", ms / 1000, ms % 1000);
+                format!("{stamp}line {ms}\n{stamp}Zeile {ms}\n")
+            })
             .collect::<Vec<_>>()
             .concat();
         let song = Arc::new(Assets {
@@ -985,10 +995,22 @@ mod tests {
         };
         let mut atlas = fonts::atlas();
         let (mut whole, mut bare) = (Vec::new(), Vec::new());
-        for ms in (8_000..8_500).step_by(10) {
+        let canvas = rect(0., 0., 600., 1000.);
+        let mut clipped = false;
+        for ms in (0..700).chain(8_000..8_500).step_by(5) {
             let mut frame = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 0.6);
+            let below = frame.list_clip().top();
+            if let Some(row) = frame
+                .rows
+                .iter()
+                .find(|r| r.area.top() < below && r.alpha > 0.2)
+            {
+                let y = f32::midpoint(row.area.top(), below) * canvas.height();
+                assert_eq!(frame.hit(pos2(canvas.center().x, y), canvas), None);
+                frame.hovered = Some(row.index);
+                clipped = true;
+            }
             paint(&frame, [600., 1000.], &mut atlas, &mut whole);
-            let below = frame.list_top;
             frame.rows.clear();
             paint(&frame, [600., 1000.], &mut atlas, &mut bare);
             assert!((0.3..0.4).contains(&below) && whole.len() > bare.len());
@@ -1000,6 +1022,7 @@ mod tests {
                 );
             }
         }
+        assert!(clipped);
     }
 
     #[test]
