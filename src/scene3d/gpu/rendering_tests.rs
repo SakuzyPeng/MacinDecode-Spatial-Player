@@ -891,55 +891,92 @@ fn a_fine_drawing_on_the_front_wall_blends_instead_of_breaking_up() {
     assert!(low >= 112 && high <= 144, "{low}..{high}");
 }
 
+fn wall_line(rect: Rect, line: &str) -> SceneCallback {
+    use crate::lyrics::{
+        Assets, LyricsDocument, Mode, Style,
+        layout::{Frame, Pose},
+    };
+    let style = Style {
+        mode: Mode::Screen,
+        ..Style::default()
+    };
+    let data = std::sync::Arc::new(Assets {
+        lyrics: LyricsDocument::parse(format!("[00:00]{line}").as_bytes()),
+        ..Assets::default()
+    });
+    let mut layer = Frame::new(data, style, Pose::of(style), 2_000, 0, rect.aspect_ratio());
+    let camera = Camera::default().with_angles(0., 0.);
+    let (camera, board) = crate::scene3d::screen::place(camera, None, Some(&mut layer), 0);
+    let mut mesh = MeshBuilder::default();
+    scene::build(
+        &mut mesh,
+        &camera,
+        rect.size(),
+        SceneInput {
+            board,
+            ..Default::default()
+        },
+    );
+    scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer))
+}
+
+/// At this scale each pixel covers more than three dots. A one-dot stroke
+/// must survive wherever earlier lines left space for it in the atlas.
+#[test]
+#[ignore = "requires a GPU adapter to compare glyph coverage after a seek"]
+fn small_wall_glyphs_are_independent_of_atlas_history() {
+    let (device, queue) = device_and_queue();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let rect = Rect::from_min_max(pos2(0., 0.), pos2(150., 124.));
+    let output = texture(&device, format, 1);
+    let line = wall_line(rect, &"| ".repeat(48));
+    let mut blank = wall_line(rect, "|");
+    blank.lyrics.as_mut().unwrap().rows.clear();
+    let paper = render(&device, &queue, format, &blank, false);
+    let direct = render(&device, &queue, format, &line, false);
+    assert!(direct.iter().zip(&paper).any(|(a, b)| a.abs_diff(*b) > 3));
+    for previous in ["(a", "T", "问"] {
+        let mut resources = CallbackResources::default();
+        resources.insert(SceneRenderer::new(&device, format));
+        draw(
+            &device,
+            &queue,
+            &mut resources,
+            &output,
+            &wall_line(rect, previous),
+            false,
+        );
+        draw(&device, &queue, &mut resources, &output, &line, false);
+        let played = readback(&device, &queue, &output);
+        assert!(
+            played.iter().zip(&direct).all(|(a, b)| a.abs_diff(*b) <= 1),
+            "{previous}"
+        );
+    }
+}
+
 /// The dots of the pixel face hardly ever fill whole pixels on a wall. Equal
 /// strokes still have to come out equal, or the letters break up.
 #[test]
 #[ignore = "requires a GPU adapter to draw letters on a wall"]
 fn equal_strokes_on_the_front_wall_get_the_same_ink() {
-    use crate::lyrics::{
-        Assets, LyricsDocument, Mode, Style, fonts,
-        layout::{Frame, Pose},
-        paint,
-    };
+    use crate::lyrics::{fonts, paint};
     let (device, queue) = device_and_queue();
-    let style = Style {
-        mode: Mode::Screen,
-        ..Style::default()
-    };
     // The letters are large enough for a dot to be more than a pixel, and then
     // so small that it is less.
     for (count, width, slack) in [(13, 168., 0.04), (13, 149., 0.04), (30, 140., 0.25)] {
         // None reaches into the place of another.
-        let line = format!("[00:00]l{}", " l".repeat(count - 1));
-        let data = std::sync::Arc::new(Assets {
-            lyrics: LyricsDocument::parse(line.as_bytes()),
-            ..Assets::default()
-        });
+        let line = format!("l{}", " l".repeat(count - 1));
         let rect = Rect::from_min_max(pos2(0., 0.), pos2(width, 124.));
         // One picture of the wall with its letters, and one without.
-        let shown = |lit: bool| {
-            let aspect = rect.aspect_ratio();
-            let mut layer = Frame::new(data.clone(), style, Pose::of(style), 2_000, 0, aspect);
-            let camera = Camera::default().with_angles(0., 0.);
-            let (camera, board) = crate::scene3d::screen::place(camera, None, Some(&mut layer), 0);
-            if !lit {
-                layer.rows.clear();
-            }
-            let mut quads = Vec::new();
-            let pixels = [width * 1.5, 186.];
-            paint::paint(&layer, pixels, &mut fonts::atlas(), &mut quads);
-            let mut mesh = MeshBuilder::default();
-            let input = SceneInput {
-                board,
-                ..Default::default()
-            };
-            scene::build(&mut mesh, &camera, rect.size(), input);
-            let mut callback = scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer));
-            callback.rect = rect;
-            let format = wgpu::TextureFormat::Rgba8Unorm;
-            (quads, render(&device, &queue, format, &callback, false))
-        };
-        let ((quads, with), (_, without)) = (shown(true), shown(false));
+        let mut callback = wall_line(rect, &line);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let with = render(&device, &queue, format, &callback, false);
+        let layer = callback.lyrics.as_mut().unwrap();
+        let mut quads = Vec::new();
+        paint::paint(layer, [width * 1.5, 186.], &mut fonts::atlas(), &mut quads);
+        layer.rows.clear();
+        let without = render(&device, &queue, format, &callback, false);
         // The ink that each letter has got, around where it stands.
         let strokes: Vec<f32> = quads
             .chunks(6)
