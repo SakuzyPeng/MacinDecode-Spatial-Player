@@ -1452,6 +1452,88 @@ fn the_scene_menu_opens_the_diagnostics_in_the_column() {
 }
 
 #[test]
+fn the_track_divider_reclaims_the_column_and_restores_the_selected_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    app.scene_renderer_ready = true;
+    app.preferences.lyrics.style.mode = crate::lyrics::Mode::Page;
+    app.preferences.lyrics.switch_ms = 0;
+    app.lyrics.open = true;
+    ctx.enable_accesskit();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let open = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let fold = named(&open, &tr::stage_collapse_column());
+    let edge = board(&open);
+    assert!(fold.distance(edge.right_bottom()) < 1.);
+    let scene_left = |frame: &egui::FullOutput| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == crate::theme::STAGE
+                        && r.rect.width() > 400.
+                        && (r.rect.top() - shell::TOP_BAND).abs() < 1. =>
+                {
+                    Some(r.rect.left())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!((scene_left(&open) - shell::CONTROL_WIDTH).abs() < 1.);
+    click_widget(&mut app, &ctx, fold, 0.2);
+    let closed = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    assert!(app.shell.stage_collapsed && app.lyrics.open);
+    assert!(scene_left(&closed).abs() < 1.);
+    let expand = named(&closed, &tr::stage_expand_column());
+    assert!(expand.x < 19. && (expand.y - fold.y).abs() < 1.);
+    assert!(named(&closed, &tr::shell_back_to_library()).y > 660.);
+    assert!(named(&closed, &tr::shell_queue()).y > 660.);
+    click_widget(&mut app, &ctx, expand, 0.4);
+    let restored = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    assert_eq!(board(&restored), edge);
+    assert!(app.lyrics.open && !app.shell.stage_collapsed);
+
+    app.shell.stage_pane = Pane::Queue;
+    let queue = ui_frame(&mut app, &ctx, 0.6, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        named(&queue, &tr::stage_collapse_column()),
+        0.7,
+    );
+    let folded = ui_frame(&mut app, &ctx, 0.8, vec![]);
+    click_widget(
+        &mut app,
+        &ctx,
+        named(&folded, &tr::stage_expand_column()),
+        0.9,
+    );
+    assert_eq!(app.shell.stage_pane, Pane::Queue);
+    assert!(!app.shell.stage_collapsed);
+}
+
+#[test]
+fn queue_and_diagnostics_reopen_a_folded_column_without_dismissing_a_wide_inspector() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    app.lyrics.open = true;
+    ctx.enable_accesskit();
+    app.shell.stage_collapsed = true;
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let closed = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    click_widget(&mut app, &ctx, named(&closed, &tr::shell_queue()), 0.2);
+    assert!(app.lyrics.open && !app.shell.stage_collapsed);
+    assert_eq!(app.shell.stage_pane, Pane::Queue);
+    app.shell.stage_collapsed = true;
+    app.show_diagnostics(&ctx);
+    assert!(app.lyrics.open && !app.shell.stage_collapsed);
+    assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+}
+
+#[test]
 fn narrow_stage_queue_recovers_the_sidebar_from_the_lyrics_inspector() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), true);

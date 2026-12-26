@@ -2567,11 +2567,7 @@ impl PlayerApp {
         root: &mut egui::Ui,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
     ) {
-        if !self.meter_bank_open
-            || self.lyrics_need_space(
-                root.ctx().content_rect().width() - shell::CONTROL_WIDTH - STAGE_BANK_WIDTH,
-            )
-        {
+        if !self.meter_bank_open || !self.stage_bank_fits(root.ctx()) {
             return;
         }
         let lfes: Vec<_> = mirror_frame
@@ -2836,9 +2832,7 @@ impl PlayerApp {
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
     ) {
         self.lyrics.drop_zone = None;
-        // On narrow stages the transport and the sync dock share a band.
-        let collapsed =
-            self.lyrics_need_space(root.ctx().content_rect().width() - shell::CONTROL_WIDTH);
+        let collapsed = self.stage_column_hidden(root.ctx());
         self.lyrics_panel(root);
         if collapsed {
             self.draw_stage_band(root);
@@ -2877,6 +2871,7 @@ impl PlayerApp {
                         .layout(Layout::top_down(Align::Min)),
                 );
                 self.draw_stage(&mut stage, &decoder, mirror_frame, target_room);
+                self.stage_column_handle(ui, area, collapsed);
             });
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
@@ -3044,9 +3039,7 @@ impl PlayerApp {
             }
             let meters = tr::stage_meter_toggle();
             if ui.available_width() >= right + export + scene_button_space(ui, &meters) + gap
-                && !self.lyrics_need_space(
-                    ui.ctx().content_rect().width() - shell::CONTROL_WIDTH - STAGE_BANK_WIDTH,
-                )
+                && self.stage_bank_fits(ui.ctx())
                 && ui
                     .add(egui::Button::new(meters).selected(self.meter_bank_open))
                     .on_hover_text(tr::bank_title())

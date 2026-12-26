@@ -144,25 +144,77 @@ fn hline(painter: &egui::Painter, left: f32, right: f32, y: f32, colour: Color32
 }
 
 impl PlayerApp {
+    pub(super) fn stage_column_hidden(&self, ctx: &egui::Context) -> bool {
+        self.shell.stage_collapsed
+            || self.lyrics_need_space(ctx.content_rect().width() - CONTROL_WIDTH)
+    }
+
+    pub(super) fn stage_bank_fits(&self, ctx: &egui::Context) -> bool {
+        let reserved = if self.shell.stage_collapsed {
+            0.
+        } else {
+            CONTROL_WIDTH
+        };
+        !self.lyrics_need_space(ctx.content_rect().width() - reserved - super::STAGE_BANK_WIDTH)
+    }
+
+    pub(super) fn expand_stage_column(&mut self, ctx: &egui::Context) {
+        self.shell.stage_collapsed = false;
+        if self.lyrics_need_space(ctx.content_rect().width() - CONTROL_WIDTH) {
+            self.lyrics.open = false;
+        }
+        ctx.request_repaint();
+    }
+
+    /// Draw last so the handle straddles the column rule. Next to a scrolling
+    /// pane, keep it on the scene's inset, clear of the scrollbar.
+    pub(super) fn stage_column_handle(&mut self, ui: &mut egui::Ui, area: Rect, collapsed: bool) {
+        let body = area.with_min_y(area.top() + TOP_BAND);
+        if body.height() < 32. || body.width() < 20. {
+            return;
+        }
+        let on_rule = !collapsed && self.shell.stage_handle_y.is_some();
+        let x = area.left() + if on_rule { -0.5 } else { 9. };
+        let y = self
+            .shell
+            .stage_handle_y
+            .unwrap_or(body.center().y)
+            .clamp(body.top() + 16., body.bottom() - 16.);
+        let rect = Rect::from_center_size(pos2(x, y), vec2(18., 28.));
+        let (icon, label) = if collapsed {
+            (Icon::Expand, tr::stage_expand_column())
+        } else {
+            (Icon::Back, tr::stage_collapse_column())
+        };
+        let mut handle = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        handle.set_clip_rect(rect.intersect(ui.ctx().content_rect()));
+        if icon_button(&mut handle, rect, icon, true, false, false, &label).clicked() {
+            if collapsed {
+                self.expand_stage_column(ui.ctx());
+            } else {
+                self.shell.stage_collapsed = true;
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
     pub(super) fn draw_stage_column(
         &mut self,
         root: &mut egui::Ui,
         frame: Option<&SceneViewFrame>,
     ) {
-        let bank_visible = self.meter_bank_open
-            && !self.lyrics_need_space(
-                root.ctx().content_rect().width() - CONTROL_WIDTH - super::STAGE_BANK_WIDTH,
-            );
+        if self.stage_column_hidden(root.ctx()) {
+            self.set_cover_dock(None);
+            return;
+        }
+        self.shell.stage_handle_y = None;
+        let bank_visible = self.meter_bank_open && self.stage_bank_fits(root.ctx());
         let count = if bank_visible {
             self.meter_grid.rows(frame)
         } else {
             0
         };
         let tracking = frame.map(crate::scene_view::SceneViewFrame::tracking);
-        if self.lyrics_need_space(root.available_width() - CONTROL_WIDTH) {
-            self.set_cover_dock(None);
-            return;
-        }
         if (self.shell.stage_pane == Pane::Bitstream && self.inspected_source().is_none())
             || (self.shell.stage_pane != Pane::NowPlaying
                 && !egui::Popup::is_any_open(root.ctx())
@@ -307,8 +359,7 @@ impl PlayerApp {
         }
     }
 
-    /// The column gives way to the lyrics inspector in a narrow window: the
-    /// way back and the controls stay, in a band along the bottom.
+    /// While the column is hidden, keep Back and the transport at the bottom.
     pub(super) fn draw_stage_band(&mut self, root: &mut egui::Ui) {
         egui::Panel::bottom("stage-band")
             .exact_size(BOTTOM_BAND)
@@ -329,14 +380,19 @@ impl PlayerApp {
                     vec2(30.0, 30.0),
                 );
                 self.stage_back_button(ui, back);
+                // With both side panels on the right, the demo's Stop button
+                // needs the compact transport even on a wide window.
+                let width = if self.demo {
+                    CONTROL_WIDTH.min(area.width() - 2. * (64. + 20.))
+                } else {
+                    CONTROL_WIDTH
+                };
                 let controls = Rect::from_center_size(
                     pos2(
-                        area.center()
-                            .x
-                            .max(back.right() + 8.0 + CONTROL_WIDTH / 2.0),
+                        area.center().x.max(back.right() + 8.0 + width / 2.0),
                         area.center().y + 0.5,
                     ),
-                    vec2(CONTROL_WIDTH, area.height() - 1.0),
+                    vec2(width, area.height() - 1.0),
                 );
                 self.draw_controls(ui, controls);
                 if self.demo {
@@ -357,6 +413,7 @@ impl PlayerApp {
     fn stage_cover(&mut self, ui: &mut egui::Ui, zone: Rect, credits: f32) -> f32 {
         let size = self.cover_size();
         let board = board(zone, size, credits);
+        self.shell.stage_handle_y = Some(board.bottom() - 0.5);
         let painter = ui.painter_at(board);
         hline(
             &painter,
@@ -764,9 +821,7 @@ impl PlayerApp {
     /// Open the diagnostics. In a narrow window the lyrics inspector gives the
     /// column its space back.
     pub(super) fn show_diagnostics(&mut self, ctx: &egui::Context) {
-        if self.lyrics_need_space(ctx.content_rect().width() - CONTROL_WIDTH) {
-            self.lyrics.open = false;
-        }
+        self.expand_stage_column(ctx);
         self.shell.stage_pane = Pane::Diagnostics;
     }
 

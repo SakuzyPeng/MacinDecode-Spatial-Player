@@ -163,6 +163,10 @@ pub(super) struct Shell {
     pub queue_open: bool,
     /// The stage has its own queue view, independent of the library panel.
     pub stage_pane: Pane,
+    /// A manual fold survives resizes and closing the lyrics inspector.
+    pub stage_collapsed: bool,
+    /// Keep the handle level with the bottom edge of the cover board.
+    pub stage_handle_y: Option<f32>,
     /// A click on the warning should reveal it even after scrolling the report.
     pub reveal_warning: bool,
     /// The size tests draw the settings page at.
@@ -180,6 +184,8 @@ impl Default for Shell {
             before_stage: None,
             queue_open: false,
             stage_pane: Pane::NowPlaying,
+            stage_collapsed: false,
+            stage_handle_y: None,
             reveal_warning: false,
             settings_size: egui::vec2(820.0, 640.0),
         }
@@ -270,6 +276,7 @@ pub(super) enum Icon {
     /// Something has just been done, for a moment in the place of the icon.
     Done,
     Back,
+    Expand,
     Add,
     OpenWindow,
     Close,
@@ -418,6 +425,7 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
         }
         Icon::Done => line(&[p(-7.0, 0.0), p(-2.5, 5.0), p(7.0, -5.5)]),
         Icon::Back => line(&[p(2.0, -6.0), p(-4.0, 0.0), p(2.0, 6.0)]),
+        Icon::Expand => line(&[p(-2.0, -6.0), p(4.0, 0.0), p(-2.0, 6.0)]),
         Icon::Close => {
             line(&[p(-5.0, -5.0), p(5.0, 5.0)]);
             line(&[p(5.0, -5.0), p(-5.0, 5.0)]);
@@ -964,8 +972,7 @@ impl PlayerApp {
             .cursor
             .as_ref()
             .is_none_or(|cursor| cursor.playlist.is_some());
-        let collapsed =
-            on_stage && self.lyrics_need_space(ui.ctx().content_rect().width() - CONTROL_WIDTH);
+        let collapsed = on_stage && self.stage_column_hidden(ui.ctx());
         let queue_visible = if on_stage {
             !collapsed && self.shell.stage_pane == Pane::Queue
         } else {
@@ -984,8 +991,7 @@ impl PlayerApp {
         .clicked()
         {
             if collapsed {
-                // Give the column back the space borrowed by the lyrics inspector.
-                self.lyrics.open = false;
+                self.expand_stage_column(ui.ctx());
                 self.shell.stage_pane = Pane::Queue;
             } else if on_stage {
                 self.shell.stage_pane.toggle(Pane::Queue);
