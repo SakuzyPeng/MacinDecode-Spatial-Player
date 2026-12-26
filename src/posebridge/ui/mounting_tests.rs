@@ -11,6 +11,7 @@ fn active(pose: Quaternion) -> HeadSnapshot {
         pose,
         status: HeadStatus::BridgeActive,
         measurement: Some(pose),
+        ..Default::default()
     }
 }
 

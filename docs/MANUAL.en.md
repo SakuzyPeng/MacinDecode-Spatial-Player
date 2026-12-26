@@ -527,6 +527,10 @@ or click **POV** again to reset the camera.
   Manual and turns the view and sound together. Both stay where you release them and reset together.
 - **System spatial audio or preview only.** Dragging moves just the camera. Reset it to face forward.
 
+**Smoother head turns.** When tracking updates arrive less often than the screen refreshes, the player
+spreads each turn over several frames. At 20 updates per second this adds about 25 ms of visual delay
+during a steady turn. Audio and mouse movement bypass this step.
+
 **Look down to see yourself.** Your body, arms and legs wear the [skin](#listener-skins) you chose. When you sit,
 you can see the chair too. Your body stays hidden when you look straight ahead and fades in between 10° and 25°
 down. When it enters the picture depends on your posture, field of view and aspect ratio. In a 16:9 picture at
@@ -1224,7 +1228,8 @@ ordinary, warming up, enhanced, or why it fell back to ordinary tracking.
 While enhanced, **Freeze after** judges a sample by the larger of two ages: how long ago the host received it, and how
 old the device clock says it is. The second catches the samples that sat waiting when BLE delivers a batch at once. On
 expiry the presented orientation freezes immediately, prediction and smoothing included. Recenter and the mounting
-check always read unpredicted measurements, and audio and the scene use the same final orientation.
+check always read unpredicted measurements. Audio uses the orientation published by the tracker. POV applies
+additional smoothing to the picture.
 
 #### Changing device settings
 

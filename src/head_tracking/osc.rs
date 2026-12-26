@@ -73,7 +73,6 @@ fn physical(angles: [f32; 3]) -> Quaternion {
 pub(super) struct Reading {
     pub status: HeadStatus,
     pub goal: Option<Quaternion>,
-    #[cfg_attr(not(macinrender_output), allow(dead_code))]
     pub new_sample: bool,
 }
 

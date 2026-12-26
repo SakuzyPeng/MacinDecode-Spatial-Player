@@ -309,9 +309,10 @@ where one direction and one scale hold for the whole scene. Code under `scene3d`
 for a point's `toward_eye` and `units_per_point_at` instead of reading `direction` and `world_units_per_point`, and
 ask `Camera::faces` before projecting a point. With no `ViewContext::eye` the output is bit for bit what it was before
 there was such a view. `scene::object_position` gives up the box's low ceiling by `Camera::entered`, and
-`app::listener_view` decides which way the camera looks. The camera follows a sensor's published pose. A drag adds
-a view-only offset until the view is reset, the source changes or POV closes. Audio and head-locked objects keep
-using the sensor pose. In Manual a drag turns the view and sound together. System spatial audio allows a camera-only
+`app::listener_view` decides which way the camera looks. Its motion filter averages the tracker's poses over one
+delivery interval for both the camera and head-locked objects. Audio uses the published pose directly. A drag adds
+a view-only offset after filtering until the view is reset, the source changes or POV closes.
+In Manual a drag turns the view and sound together. System spatial audio allows a camera-only
 turn. All three keep the adjustment on release. Looking down shows the listener's own body (`scene3d::own_body`). It goes
 back by half a head, because the eye is at the ears and must not move, and a level view stays clear of it. An exported
 binaural track turns with this camera too (`offline::Binaural::facing`), block by block, except under a full lyrics or

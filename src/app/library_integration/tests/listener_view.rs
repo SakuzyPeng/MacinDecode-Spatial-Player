@@ -335,8 +335,9 @@ fn osc_keeps_the_view_offset_across_hold_and_clears_it_on_recenter() {
         send(15.);
         (s.heard()[0] - 15.).abs() < 0.001
     });
-    stage.draw(vec![]);
-    assert!(near(stage.look(), [15., 0.], 0.001));
+    stage.until("camera at the first OSC pose", |s| {
+        near(s.look(), [15., 0.], 0.001)
+    });
     let by = vec2(-120., 60.);
     stage.drag(by);
     let dragged = stage.look();
@@ -354,8 +355,9 @@ fn osc_keeps_the_view_offset_across_hold_and_clears_it_on_recenter() {
         send(30.);
         (s.heard()[0] - 30.).abs() < 0.001
     });
-    stage.draw(vec![]);
-    assert!(near(stage.look(), [dragged[0] + 15., dragged[1]], 0.001));
+    stage.until("camera after resume", |s| {
+        near(s.look(), [dragged[0] + 15., dragged[1]], 0.001)
+    });
     stage.tap(egui::Key::R);
     stage.until("recentered", |s| {
         send(30.);
@@ -408,7 +410,7 @@ fn posebridge_moves_the_view_and_a_drag_offsets_only_the_camera() {
     stage.bridge([0.; 3]);
     let saved = stage.app.current_preferences().camera;
     stage.bridge([20., -70., 12.]);
-    assert!(near(stage.look(), [20., -70.], 0.001));
+    stage.until("looking down", |s| near(s.look(), [20., -70.], 0.001));
     assert!((stage.app.camera.listener_pose().unwrap()[2] - 12.).abs() < 0.001);
     assert!(
         !stage.app.scene_mesh.solid.is_empty(),
@@ -416,6 +418,9 @@ fn posebridge_moves_the_view_and_a_drag_offsets_only_the_camera() {
     );
 
     stage.bridge([20., -10., 0.]);
+    stage.until("aligned before dragging", |s| {
+        near(s.look(), [20., -10.], 0.001)
+    });
     stage.show(&[([0., 0., -0.9], true)]);
     let centre = plates(&stage.draw(vec![]))[0];
     let by = vec2(120., -60.);
@@ -433,7 +438,9 @@ fn posebridge_moves_the_view_and_a_drag_offsets_only_the_camera() {
 
     stage.bridge([40., -5., 3.]);
     let expected = [40. + offset[0], -5. + offset[1]];
-    assert!(near(stage.look(), expected, 0.001), "{:?}", stage.look());
+    stage.until("tracking with the drag offset", |s| {
+        near(s.look(), expected, 0.001)
+    });
     assert_eq!(
         stage.app.output.settings().head_source,
         HeadSource::PoseBridge
@@ -445,7 +452,9 @@ fn posebridge_moves_the_view_and_a_drag_offsets_only_the_camera() {
     stage.draw(vec![]);
     assert!(near(stage.look(), [40., -5.], 0.001));
     stage.bridge([41., -4., 4.]);
-    assert!(near(stage.look(), [41., -4.], 0.001));
+    stage.until("tracking without the offset", |s| {
+        near(s.look(), [41., -4.], 0.001)
+    });
 }
 
 #[test]

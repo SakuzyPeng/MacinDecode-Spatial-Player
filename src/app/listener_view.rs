@@ -1,12 +1,14 @@
-//! The stage seen out of the listener's head. A sensor supplies one pose
-//! per frame for the camera and head-locked objects. Dragging adds a camera
+//! The stage seen out of the listener's head. The camera and head-locked
+//! objects share one interpolated pose per frame. Dragging adds a camera
 //! offset without changing the sensor reference or the sound. With manual
 //! control a drag turns the listener too. With system audio or no output,
 //! only the camera can turn.
 use std::time::{Duration, Instant};
 
+mod motion;
+
 use super::{PlayerApp, Stroke, egui, head_puck, scene3d, theme};
-use crate::head_tracking::{Confidence, HeadSource, HeadStatus, Quaternion};
+use crate::head_tracking::{Confidence, HeadSnapshot, HeadSource, HeadStatus, Quaternion};
 use crate::i18n::tr;
 use eframe::egui::{Rect, Shape, pos2, vec2};
 use scene3d::{
@@ -15,8 +17,7 @@ use scene3d::{
     switch::InRoom,
 };
 
-/// Ease a step from the keys or a manual recentre. Live tracking already
-/// has the smoothing chosen for the sensor.
+/// Ease a step from the keys or a manual recentre.
 const FOLLOW_SECONDS: f32 = 0.06;
 /// Away for longer than this, the picture is simply where it belongs.
 const STALE_SECONDS: f32 = 0.5;
@@ -35,6 +36,7 @@ const PLAN_SHARE: f32 = 0.24;
 pub(super) struct ListenerView {
     /// A camera adjustment belongs to one sensor and one visit to POV.
     sensor: Option<HeadSource>,
+    motion: motion::Motion,
     offset: [f32; 2],
     /// The yaw, pitch and roll of a manually controlled listener.
     shown: Option<[f32; 3]>,
@@ -51,17 +53,22 @@ impl ListenerView {
 
     pub fn align(&mut self) {
         self.offset = [0.; 2];
+        self.motion.clear();
     }
 
-    /// Keep the offset in yaw and pitch. Roll always comes from the tracker.
-    /// Only accumulate the part of a drag the pitch limits actually allow.
-    fn tracked(&mut self, source: HeadSource, head: [f32; 3], by: [f32; 2]) -> [f32; 3] {
+    fn tracked(&mut self, source: HeadSource, head: HeadSnapshot, now: Instant) -> Quaternion {
         if self.sensor != Some(source) {
             *self = Self {
                 sensor: Some(source),
                 ..Self::default()
             };
         }
+        self.motion.sample(now, head.pose, head.delivery_interval)
+    }
+
+    /// Apply mouse movement after interpolation so the pointer always
+    /// responds immediately. Only accumulate the available pitch.
+    fn adjusted(&mut self, head: [f32; 3], by: [f32; 2]) -> [f32; 3] {
         let shown = head_puck::turn(head, self.offset);
         if by[0] == 0. && by[1] == 0. {
             return shown;
@@ -168,16 +175,17 @@ impl PlayerApp {
             return head.pose;
         }
         if let Some(source) = self.listener_sensor(head.status) {
-            let shown = self.listener_view.tracked(source, head.pose.euler(), by);
+            let pose = self.listener_view.tracked(source, head, Instant::now());
+            let shown = self.listener_view.adjusted(pose.euler(), by);
             self.camera.look(shown);
             // Follow the sensor even while paused. A stale feed may resume
             // before the next ordinary idle repaint.
             match head.status.confidence() {
-                Confidence::Tracking => ui.ctx().request_repaint_after(Duration::from_millis(16)),
+                Confidence::Tracking => ui.ctx().request_repaint(),
                 Confidence::Degraded => ui.ctx().request_repaint_after(Duration::from_millis(100)),
                 Confidence::Held => {}
             }
-            return head.pose;
+            return pose;
         }
 
         if self.listener_view.sensor.is_some() {
@@ -345,26 +353,22 @@ mod tests {
     #[test]
     fn a_tracked_drag_wraps_across_the_back_and_only_adds_the_available_pitch() {
         let mut view = ListenerView::default();
-        let sensor = HeadSource::PoseBridge;
         let check = |got, wanted| assert!(away(got, wanted) < 0.001, "{got:?} vs {wanted:?}");
+        let now = Instant::now();
+        view.tracked(HeadSource::PoseBridge, HeadSnapshot::default(), now);
         check(
-            view.tracked(sensor, [175., 80., 15.], [12., 20.]),
+            view.adjusted([175., 80., 15.], [12., 20.]),
             [-173., 85., 15.],
         );
         check(
-            view.tracked(sensor, [-179., 65., -10.], [0.; 2]),
+            view.adjusted([-179., 65., -10.], [0.; 2]),
             [-167., 70., -10.],
         );
         view.align();
-        check(
-            view.tracked(sensor, [42., -3., 4.], [0.; 2]),
-            [42., -3., 4.],
-        );
-        view.tracked(sensor, [0.; 3], [120., -45.]);
-        check(
-            view.tracked(HeadSource::AirPods, [8., 5., 1.], [0.; 2]),
-            [8., 5., 1.],
-        );
+        check(view.adjusted([42., -3., 4.], [0.; 2]), [42., -3., 4.]);
+        view.adjusted([0.; 3], [120., -45.]);
+        view.tracked(HeadSource::AirPods, HeadSnapshot::default(), now);
+        check(view.adjusted([8., 5., 1.], [0.; 2]), [8., 5., 1.]);
     }
 
     #[test]

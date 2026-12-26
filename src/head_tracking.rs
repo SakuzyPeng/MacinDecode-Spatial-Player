@@ -273,6 +273,9 @@ pub enum Confidence {
 pub struct HeadSnapshot {
     pub pose: Quaternion,
     pub status: HeadStatus,
+    /// Time between fresh sensor deliveries, for display interpolation only.
+    /// The control loop can publish many smoothed poses per delivery.
+    pub delivery_interval: Duration,
     #[cfg_attr(
         not(posebridge_input),
         allow(
@@ -287,10 +290,44 @@ impl Default for HeadSnapshot {
         Self {
             pose: Quaternion::default(),
             status: HeadStatus::Fixed,
+            delivery_interval: Duration::ZERO,
             measurement: None,
         }
     }
 }
+
+/// Measure deliveries, including identical readings, independently of how
+/// often the UI samples the pose or the orientation thread wakes up.
+#[derive(Default)]
+pub(crate) struct DeliveryCadence {
+    last: Option<(HeadStatus, Instant)>,
+    interval: Duration,
+}
+
+impl DeliveryCadence {
+    pub(crate) fn observe(&mut self, now: Instant, status: HeadStatus, fresh: bool) -> Duration {
+        if status.confidence() != Confidence::Tracking
+            || self.last.is_some_and(|(previous, _)| previous != status)
+        {
+            *self = Self::default();
+        }
+        if status.confidence() == Confidence::Tracking
+            && (fresh || status == HeadStatus::AirPods)
+            && let Some((_, last)) = self.last.replace((status, now))
+        {
+            let elapsed = now.saturating_duration_since(last);
+            // A late packet and the early one after it should barely move
+            // the window. Seed from the first pair to avoid a long warm-up.
+            self.interval = if self.interval.is_zero() {
+                elapsed
+            } else {
+                (self.interval * 7 + elapsed) / 8
+            };
+        }
+        self.interval
+    }
+}
+
 #[derive(Default)]
 pub struct PoseMirror(Mutex<HeadSnapshot>);
 impl PoseMirror {
@@ -401,6 +438,7 @@ impl HeadTracker {
                 let mut revision = 0;
                 let mut recenter = 0;
                 let mut last_tick = Instant::now();
+                let mut cadence = DeliveryCadence::default();
                 let mut osc = osc::Receiver::default();
                 #[cfg(macinrender_output)]
                 let mut sensor = None::<macindecode_macinrender::motion::Motion>;
@@ -415,7 +453,7 @@ impl HeadTracker {
                 #[cfg(posebridge_input)]
                 let mut was_bridge = false;
                 #[cfg(posebridge_input)]
-                let mut enhancement=crate::posebridge::enhancement::Enhancement::default();
+                let mut enhancement = crate::posebridge::enhancement::Enhancement::default();
                 while !s.load(Ordering::Relaxed) {
                     let desired = d
                         .lock()
@@ -430,7 +468,7 @@ impl HeadTracker {
                     let mut goal = fallback;
                     let mut status = HeadStatus::Manual;
                     #[allow(unused_mut)]
-                    let mut measurement=None;
+                    let mut measurement = None;
                     let mut sensor_frozen = false;
                     let mut smoothing = 0.024;
                     if !desired.enabled || desired.source == HeadSource::Off {
@@ -447,6 +485,8 @@ impl HeadTracker {
                         last_tick,
                         desired.recenter != recenter,
                     );
+                    #[allow(unused_mut)]
+                    let mut new_sample = osc_reading.is_some_and(|input| input.new_sample);
                     if let Some(reading) = osc_reading {
                         status = reading.status;
                         goal = reading.goal.unwrap_or(resolved);
@@ -502,33 +542,48 @@ impl HeadTracker {
                     #[cfg(posebridge_input)]
                     let using_bridge = desired.enabled && desired.source == HeadSource::PoseBridge;
                     #[cfg(posebridge_input)]
-                    #[cfg_attr(not(macinrender_output), allow(unused_variables, unused_assignments, reason = "Windows object output consumes the pose mirror, not C ABI keepalive"))]
-                    let mut bridge_new_sample = false;
-                    #[cfg(posebridge_input)]
                     if using_bridge {
                         let (sample, inbox) = {
-                            let sample = bridge_samples.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                            let mut motion = bridge_motion.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let sample = bridge_samples
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let mut motion = bridge_motion
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             (sample.clone(), std::mem::take(&mut *motion))
                         };
                         enhancement.ingest(inbox, resolved);
                         let now = Instant::now();
                         let max_age = Duration::from_millis(u64::from(desired.bridge_max_age_ms));
                         let valid = !desired.bridge_enhanced || !enhancement.expired(now, max_age);
-                        #[cfg_attr(not(macinrender_output), allow(unused_assignments, reason = "No native keepalive in this build"))]
-                        { bridge_new_sample = consumer.update(
-                            sample.as_ref().filter(|_| valid), now, max_age, resolved,
+                        new_sample = consumer.update(
+                            sample.as_ref().filter(|_| valid),
+                            now,
+                            max_age,
+                            resolved,
                             recenter != desired.recenter,
-                        ); }
+                        );
                         if recenter != desired.recenter && consumer.active {
                             enhancement.recenter(now, max_age);
                         }
                         measurement = enhancement.measured();
-                        (goal, sensor_frozen) = enhancement.apply(consumer.goal, resolved, consumer.active,
-                            desired.bridge_enhanced, desired.held_pose.is_some(), now, max_age);
-                        if sensor_frozen {consumer.active=false;}
+                        (goal, sensor_frozen) = enhancement.apply(
+                            consumer.goal,
+                            resolved,
+                            consumer.active,
+                            desired.bridge_enhanced,
+                            desired.held_pose.is_some(),
+                            now,
+                            max_age,
+                        );
+                        if sensor_frozen {
+                            consumer.active = false;
+                        }
                         smoothing = f64::from(desired.bridge_smoothing_ms) / 1000.0;
-                        *bridge_diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=enhancement.diagnostics();
+                        *bridge_diagnostics
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            enhancement.diagnostics();
                         status = if consumer.active {
                             HeadStatus::BridgeActive
                         } else if sample.is_some() || consumer.has_reference() {
@@ -541,14 +596,20 @@ impl HeadTracker {
                     } else if was_bridge {
                         consumer.reset();
                         enhancement.reset();
-                        *bridge_diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=enhancement.diagnostics();
+                        *bridge_diagnostics
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            enhancement.diagnostics();
                         was_bridge = false;
                     }
                     if recenter != desired.recenter {
                         recenter = desired.recenter;
+                        cadence = DeliveryCadence::default();
                         // Manual resets share the revision of manual turns.
                         // A later turn may already have superseded this reset.
-                        if !desired.source.sensor_controlled() && desired.source != HeadSource::Manual {
+                        if !desired.source.sensor_controlled()
+                            && desired.source != HeadSource::Manual
+                        {
                             goal = Quaternion::default();
                             fallback = goal;
                         }
@@ -561,10 +622,12 @@ impl HeadTracker {
                     } else {
                         resolved.slerp(goal, 1.0 - (-elapsed / smoothing).exp())
                     };
+                    let delivery_interval = cadence.observe(last_tick, status, new_sample);
                     *m.0.lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner) = HeadSnapshot {
                         pose: resolved,
                         status,
+                        delivery_interval,
                         measurement,
                     };
                     #[cfg(macinrender_output)]
@@ -586,18 +649,15 @@ impl HeadTracker {
                         } else {
                             [0.0; 3]
                         };
-                        #[allow(unused_mut)]
-                        let mut send_fresh = osc_reading.is_some_and(|input| input.new_sample);
                         let new_target = last_sent.is_none_or(|(id, _)| id != target_id);
                         #[allow(unused_mut)]
                         let mut allow_send = !sensor_frozen || new_target;
                         #[cfg(posebridge_input)]
                         if using_bridge {
-                            send_fresh = bridge_new_sample;
                             allow_send = consumer.active || new_target;
                         }
                         if allow_send
-                            && (send_fresh
+                            && (new_sample
                                 || last_sent.is_none_or(|(previous_id, previous)| {
                                     previous_id != target_id
                                         || previous
@@ -743,6 +803,34 @@ impl Drop for HeadTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_interval_counts_fresh_samples_and_forgets_a_broken_stream() {
+        let start = Instant::now();
+        let mut cadence = DeliveryCadence::default();
+        let mut read =
+            |ms, status, fresh| cadence.observe(start + Duration::from_millis(ms), status, fresh);
+        let active = HeadStatus::OscActive;
+        assert_eq!(read(0, active, true), Duration::ZERO);
+        for t in (5..50).step_by(5) {
+            assert_eq!(read(t, active, false), Duration::ZERO);
+        }
+        assert_eq!(read(50, active, true), Duration::from_millis(50));
+        assert_eq!(read(55, active, false), Duration::from_millis(50));
+        read(115, active, true);
+        let interval = read(150, active, true);
+        assert!((interval.as_secs_f64() - 0.05).abs() < 0.001);
+        assert_eq!(read(155, HeadStatus::Held, true), Duration::ZERO);
+        assert_eq!(read(250, active, true), Duration::ZERO);
+        assert_eq!(read(260, active, true), Duration::from_millis(10));
+        assert_eq!(read(360, HeadStatus::OscFrozen, false), Duration::ZERO);
+        assert_eq!(read(500, active, true), Duration::ZERO);
+        assert_eq!(read(516, HeadStatus::AirPods, false), Duration::ZERO);
+        assert_eq!(
+            read(532, HeadStatus::AirPods, false),
+            Duration::from_millis(16)
+        );
+    }
 
     #[test]
     fn physical_zxy_output_preserves_compound_rotations_wrap_and_pitch_poles() {
