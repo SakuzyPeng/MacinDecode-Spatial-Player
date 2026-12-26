@@ -114,6 +114,66 @@ fn word_only_lyrics_derive_line_bounds_and_keep_rests_and_untimed_text() {
 }
 
 #[test]
+fn an_open_last_word_uses_the_next_line_and_an_overlapping_one_keeps_its_highlight() {
+    let d = lyric(
+        r#"<p begin="5.500"><span begin="5.60" end="6.0">一</span><span begin="6.2">二</span></p>
+    <p begin="7.0" end="9"><span begin="7" end="7.5">三</span><span begin="8" end="9">四</span></p>
+    <p begin="8.8" end="12">五</p>"#,
+    );
+    assert_eq!(
+        d.lines[0].spans[1],
+        TimedSpan {
+            chars: 1..2,
+            start: 6200,
+            end: 7000
+        }
+    );
+    assert_eq!(d.lines[1].end, Some(8800));
+    assert_eq!(
+        d.lines[1].spans[1],
+        TimedSpan {
+            chars: 1..2,
+            start: 8000,
+            end: 8800
+        }
+    );
+    assert_eq!(d.at(8800), Some(2));
+}
+
+#[test]
+fn unmarked_song_clocks_do_not_double_offset_or_split_equal_syllables() {
+    let d = lyric(
+        r#"<p begin="00:00:01" end="00:00:03">
+        <span begin="00:00:01" end="00:00:01.9">He</span><span begin="00:00:01" end="00:00:01.9">llo</span>
+        <span begin="00:00:02" end="00:00:03">there</span>
+      </p>
+      <p begin="00:00:10" end="00:00:12">
+        <span begin="00:00:00.6" end="00:00:01">甲</span>
+        <span begin="00:00:01" end="00:00:02">乙</span>
+      </p>"#,
+    );
+    assert_eq!(d.lines[0].text, "Hello there");
+    assert_eq!(
+        d.lines[0].spans[0],
+        TimedSpan {
+            chars: 0..5,
+            start: 1000,
+            end: 1900
+        }
+    );
+    assert_eq!(
+        d.lines[0].spans[1],
+        TimedSpan {
+            chars: 6..11,
+            start: 2000,
+            end: 3000
+        }
+    );
+    assert_eq!(d.lines[1].text, "甲乙");
+    assert_eq!(d.lines[1].spans[0].start, 10600);
+}
+
+#[test]
 fn secondary_roles_and_equal_starts_do_not_duplicate_primary_word_ranges() {
     let d = lyric(
         r#"<p begin="00:01" end="00:02" role="x-translation">译文</p>

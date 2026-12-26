@@ -140,8 +140,11 @@ impl Clock {
         // expressions such as 250ms still count from the container.
         let absolute = |key| {
             node.attribute(key).is_some_and(|raw| {
+                let raw = raw.trim();
                 let colons = raw.matches(':').count();
-                colons == 1 || (self.apple && colons > 0)
+                colons == 1
+                    || (self.apple || colons == 0)
+                        && raw.as_bytes().last().is_some_and(u8::is_ascii_digit)
             })
         };
         let start = begin.map_or(base, |t| if absolute("begin") { t } else { base + t });
@@ -156,6 +159,36 @@ impl Clock {
             anchored: begin.is_some(),
             bounded: end.is_some(),
         })
+    }
+
+    /// Some lyric writers omit the iTunes attributes but still write the
+    /// song clock on every word. Switch the whole sibling group only if
+    /// all onsets fit the parent and a relative reading would lose a word.
+    pub fn for_children(self, node: Node<'_, '_>, window: Window) -> Self {
+        let Some(end) = window.end else { return self };
+        if self.apple || window.start <= 0. || node.attribute("timeContainer") == Some("seq") {
+            return self;
+        }
+        let mut absolute = false;
+        for child in node.children().filter(Node::is_element) {
+            if !matches!(child.tag_name().name(), "span" | "p" | "div") {
+                continue;
+            }
+            let Some(raw) = child.attribute("begin") else {
+                continue;
+            };
+            let Some(at) = self.clock_time(raw.trim()) else {
+                return self;
+            };
+            if at < window.start || at >= end {
+                return self;
+            }
+            absolute |= window.start + at >= end;
+        }
+        Self {
+            apple: absolute,
+            ..self
+        }
     }
 }
 
@@ -205,6 +238,7 @@ pub(super) struct Children {
     sequence: bool,
     cursor: Option<f64>,
     latest: Option<f64>,
+    open: bool,
 }
 
 impl Children {
@@ -219,6 +253,7 @@ impl Children {
             sequence,
             cursor: Some(window.start),
             latest: None,
+            open: false,
         })
     }
 
@@ -234,9 +269,12 @@ impl Children {
         }
         if let Some(e) = end {
             self.latest = Some(self.latest.map_or(e, |t| t.max(e)));
+        } else {
+            self.open = true;
         }
     }
     pub fn end(self) -> Option<f64> {
-        self.window.finish(self.latest)
+        self.window
+            .finish(if self.open { None } else { self.latest })
     }
 }

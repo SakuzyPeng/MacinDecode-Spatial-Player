@@ -135,6 +135,7 @@ impl Reader<'_> {
             return Err(error(node, "too many nested sections"));
         }
         let mut children = Children::new(node, window)?;
+        let clock = self.clock.for_children(node, window);
         for child in node.children().filter(Node::is_element) {
             let tag = child.tag_name().name();
             if !matches!(tag, "div" | "p")
@@ -142,7 +143,7 @@ impl Reader<'_> {
             {
                 continue;
             }
-            let time = children.next(child, self.clock)?;
+            let time = children.next(child, clock)?;
             let end = if time.empty() {
                 time.end
             } else if tag == "p" {
@@ -186,7 +187,7 @@ pub(super) fn parse(text: &str) -> Result<LyricsDocument, String> {
     };
     reader.section(body, window, window.anchored, 0)?;
     let doc = if reader.timed {
-        LyricsDocument::merge(reader.lines, 0)
+        LyricsDocument::merge(reader.lines, 0, super::WordEnds::Intervals)
     } else {
         LyricsDocument::from_lines(
             reader.lines.into_iter().map(|(_, line)| line).collect(),
