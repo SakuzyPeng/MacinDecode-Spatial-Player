@@ -560,6 +560,54 @@ fn a_double_click_on_a_cover_plays_and_leaves_the_wall_as_it_was() {
 }
 
 #[test]
+fn only_a_completed_primary_double_click_takes_the_album_back() {
+    use egui::PointerButton::{Middle, Primary, Secondary};
+
+    let mut window = Window::library();
+    for button in [Secondary, Middle, Primary] {
+        window.app.shell.open(Page::Albums);
+        let at = covers(&window.rest())[0].center();
+        window.click(at);
+        for _ in 0..16 {
+            window.pass();
+        }
+        let album = window.ninth();
+        assert_eq!(window.app.shell.page, album);
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        window.pass_after(STEP, vec![press(at, true)]);
+        let end = if button == Primary {
+            // A second primary press starts reversing, but a drag cancels it.
+            assert_eq!(window.app.shell.page, Page::Albums);
+            let moved = at + vec2(32., 0.);
+            window.pass_after(STEP, vec![Event::PointerMoved(moved)]);
+            moved
+        } else {
+            assert_eq!(window.app.shell.page, album, "{button:?}");
+            at
+        };
+        window.pass_after(STEP, vec![press(end, false)]);
+        window.rest();
+        assert_eq!(window.app.shell.page, album, "{button:?}");
+        assert!(
+            window
+                .app
+                .library
+                .playing
+                .as_ref()
+                .is_none_or(|q| q.entries.is_empty())
+        );
+        window.app.shell.go_back();
+        assert_eq!(window.app.shell.page, Page::Albums);
+        assert!(!window.app.shell.can_go_back());
+    }
+}
+
+#[test]
 fn without_a_running_scene_the_thumbnails_cover_goes_to_its_mount() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_track(dir.path(), false, [30, 20]);

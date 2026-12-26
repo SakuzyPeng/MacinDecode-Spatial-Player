@@ -264,6 +264,7 @@ impl State {
 
     pub(super) fn leave_page(&mut self) {
         self.pending_open = None;
+        self.opened = None;
         self.selection.clear();
         self.dialog = None;
         self.search_focus = SearchFocus::default();
@@ -971,7 +972,7 @@ impl PlayerApp {
         };
         let soon = pending.due < pending.until;
         // A press during the hold may be the second of a double-click.
-        let pressed = soon && root.input(|i| i.pointer.any_down());
+        let pressed = soon && root.input(|i| i.pointer.primary_down());
         if now < pending.due || pressed {
             root.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(
@@ -1002,15 +1003,14 @@ impl PlayerApp {
         root.ctx().request_repaint();
     }
 
-    /// Until a click on a cover can no longer become a double-click, a second
-    /// press at the same place takes the album's page back, and the second
-    /// click plays the album.
+    /// A second primary press starts the return trip while we wait for the
+    /// release. Only a completed double-click commits it and plays the album.
     fn second_click(&mut self, root: &egui::Ui, now: f64) {
         let Some(mut opened) = self.shell.pages.opened.take() else {
             return;
         };
         let here = self.shell.page == opened.page;
-        if !here && !opened.back {
+        if !opened.back && (!here || now >= opened.until) {
             return;
         }
         let reach = root.ctx().options(|o| o.input_options.max_click_dist);
@@ -1018,8 +1018,11 @@ impl PlayerApp {
         let cover = root
             .interact(place, egui::Id::new("second-click"), Sense::CLICK)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let pressed = cover.is_pointer_button_down_on();
-        if (pressed || cover.clicked()) && here {
+        let pressed = cover.is_pointer_button_down_on()
+            && root.input(|i| {
+                i.focused && i.pointer.primary_down() && i.pointer.could_any_button_be_click()
+            });
+        if (pressed || cover.clicked_by(egui::PointerButton::Primary)) && here {
             self.shell.go_back();
             opened.back = true;
         }
@@ -1030,14 +1033,15 @@ impl PlayerApp {
             {
                 self.play_now(playable(catalog, &catalog.albums[index].songs), 0);
             }
-        } else if cover.clicked() {
-            // Too late for a double-click, so it is one more click.
+        } else if opened.back && !pressed {
+            // A drag, a cancelled press or a late release leaves the first
+            // click in effect. Restore the single detail entry we just popped.
             self.shell.push(opened.page);
         } else if pressed || now < opened.until {
-            root.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(
-                    (opened.until - now).max(0.),
-                ));
+            if now < opened.until {
+                root.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(opened.until - now));
+            }
             self.shell.pages.opened = Some(opened);
         }
     }
