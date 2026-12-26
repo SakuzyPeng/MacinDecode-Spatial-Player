@@ -9,9 +9,54 @@ struct Out {
     @location(1) tint:vec4f,
     @location(2) @interpolate(flat) material:vec4f,
     @location(3) pattern:vec2f,
+    @location(4) @interpolate(flat) bounds:vec4f,
 }
-@vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f,@location(4) pattern:vec2f)->Out{
-    return Out(p,uv,tint,material,pattern);
+@vertex fn vertex(
+    @location(0) p:vec4f,
+    @location(1) uv:vec2f,
+    @location(2) tint:vec4f,
+    @location(3) material:vec4f,
+    @location(4) pattern:vec2f,
+    @location(5) bounds:vec4f,
+)->Out{
+    return Out(p,uv,tint,material,pattern,bounds);
+}
+fn glyph_tap(p:vec2f,dims:vec2f,bounds:vec4f)->f32{
+    if p.x<bounds.x||p.x>bounds.z||p.y<bounds.y||p.y>bounds.w {
+        return 0.0;
+    }
+    return textureSampleLevel(glyphs,filtering,p/dims,0.).a;
+}
+fn sample_glyph(uv:vec2f,dx:vec2f,dy:vec2f,bounds:vec4f,pixel_mode:bool)->f32{
+    let dims=vec2f(textureDimensions(glyphs));
+    let lx=length(dx);
+    let ly=length(dy);
+    if pixel_mode&&max(lx,ly)<=1.05 {
+        let lo=bounds.xy;
+        let hi=max(bounds.zw-vec2f(1.0),lo);
+        let pos=vec2u(clamp(floor(uv),lo,hi));
+        return textureLoad(glyphs,pos,0).a;
+    }
+    // Integrate over the anisotropic screen-pixel footprint using bounded
+    // bilinear taps on mip 0. Each tap spans ~2 texels and stays strictly
+    // inside [bounds.xy, bounds.zw], eliminating shimmer on distant or oblique
+    // 3D displays without bleeding across epaint's 1-texel atlas padding.
+    let nx=clamp(i32(ceil(lx*0.65)),1,6);
+    let ny=clamp(i32(ceil(ly*0.65)),1,6);
+    if nx==1&&ny==1 {
+        return glyph_tap(uv,dims,bounds);
+    }
+    var sum=0.0;
+    let fx=1.0/f32(nx);
+    let fy=1.0/f32(ny);
+    for (var iy=0; iy<ny; iy=iy+1) {
+        let oy=(f32(iy)+0.5)*fy-0.5;
+        for (var ix=0; ix<nx; ix=ix+1) {
+            let ox=(f32(ix)+0.5)*fx-0.5;
+            sum+=glyph_tap(uv+dx*ox+dy*oy,dims,bounds);
+        }
+    }
+    return sum*fx*fy;
 }
 fn pixel(in:Out)->vec4f{
     // Derivatives have to come before any pixel goes a way of its own.
@@ -65,12 +110,7 @@ fn pixel(in:Out)->vec4f{
         let rim_mix=select(0.28,0.16,dark);
         ink=vec4f(clamp(mix(rgb,rim_col,hairline*rim_mix),vec3f(0.0),vec3f(1.0)),ink.a);
     } else if kind!=0.0 {
-        let pos=vec2u(floor(in.uv));
-        if kind==1.0 {
-            ink.a*=textureLoad(glyphs,pos,0).a;
-        }else{
-            ink.a*=textureSampleLevel(glyphs,filtering,in.uv/vec2f(textureDimensions(glyphs)),0.).a;
-        }
+        ink.a*=sample_glyph(in.uv,dx,dy,in.bounds,kind==1.0);
         // Integer hash is stable across adapters, seek and export order.
         let grid=vec2u(floor(max(in.pattern,vec2f(0.0))));
         var h=grid.x*374761393u+grid.y*668265263u;

@@ -78,7 +78,7 @@ impl Renderer {
             label: Some("lyrics"),
             source: wgpu::ShaderSource::Wgsl(include_str!("lyrics.wgsl").into()),
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4=>Float32x2];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2, 5 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("lyrics"),
             layout: None,
@@ -223,5 +223,283 @@ impl Renderer {
             0..u32::try_from(self.vertices.len()).expect("visible glyphs"),
             0..1,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headless_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            ..Default::default()
+        }))
+        .ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::too_many_lines,
+        reason = "small test texture dimensions fit in f32; self-contained offscreen GPU draw"
+    )]
+    fn render_quad(
+        renderer: &mut Renderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_size: [u32; 2],
+        quad_px: [f32; 4],
+        atlas_bounds: [f32; 4],
+        kind: f32,
+    ) -> Vec<u8> {
+        let [w, h] = target_size;
+        let to_ndc = |x: f32, y: f32| [x / w as f32 * 2. - 1., 1. - y / h as f32 * 2., 0.5, 1.];
+        let [x0, y0, x1, y1] = quad_px;
+        let [u0, v0, u1, v1] = atlas_bounds;
+        let corners = [
+            (to_ndc(x0, y0), [u0, v0]),
+            (to_ndc(x1, y0), [u1, v0]),
+            (to_ndc(x1, y1), [u1, v1]),
+            (to_ndc(x0, y1), [u0, v1]),
+        ];
+        let raw: Vec<f32> = [0, 1, 2, 2, 3, 0]
+            .into_iter()
+            .flat_map(|i| {
+                let (clip, uv) = corners[i];
+                [
+                    clip[0],
+                    clip[1],
+                    clip[2],
+                    clip[3],
+                    uv[0],
+                    uv[1],
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    kind,
+                    1.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    atlas_bounds[0],
+                    atlas_bounds[1],
+                    atlas_bounds[2],
+                    atlas_bounds[3],
+                ]
+            })
+            .collect();
+        let bytes = bytemuck::cast_slice(&raw);
+        assert_eq!(bytes.len(), 6 * std::mem::size_of::<Vertex>());
+        queue.write_buffer(&renderer.buffer, 0, bytes);
+
+        let colour = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lyrics test colour"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lyrics test depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let padded_bpr = (4 * w).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("lyrics test readback"),
+            size: u64::from(padded_bpr) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let colour_view = colour.create_view(&wgpu::TextureViewDescriptor::default());
+            let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("lyrics test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &colour_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&renderer.pipeline);
+            pass.set_bind_group(0, renderer.group.as_ref().unwrap(), &[]);
+            pass.set_vertex_buffer(0, renderer.buffer.slice(..));
+            pass.draw(0..6, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &colour,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let mapped = slice.get_mapped_range().unwrap();
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for row in 0..h as usize {
+            let start = row * padded_bpr as usize;
+            pixels.extend_from_slice(&mapped[start..start + (w * 4) as usize]);
+        }
+        drop(mapped);
+        readback.unmap();
+        pixels
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "small test image averages fit in f32"
+    )]
+    fn minified_glyphs_stay_temporally_stable_without_neighbor_bleed() {
+        let Some((device, queue)) = headless_device() else {
+            return;
+        };
+        let mut renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8Unorm, 1);
+        // Build a synthetic 128x64 glyph atlas:
+        // - [4..52, 4..52]: 1-texel alternating horizontal stripes (high-frequency stroke test)
+        // - [53..101, 4..52]: empty glyph surrounded by 1-texel padding
+        // - [102..126, 4..52]: solid white neighbour right across the 1-texel padding
+        let (aw, ah) = (128_u32, 64_u32);
+        let mut atlas_bytes = vec![0_u8; (aw * ah * 4) as usize];
+        for y in 4..52 {
+            for x in 4..52 {
+                let alpha = if y % 2 == 0 { 255 } else { 0 };
+                let idx = ((y * aw + x) * 4) as usize;
+                atlas_bytes[idx..idx + 4].copy_from_slice(&[255, 255, 255, alpha]);
+            }
+            for x in 102..126 {
+                let idx = ((y * aw + x) * 4) as usize;
+                atlas_bytes[idx..idx + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        renderer.atlas = texture(&device, [aw, ah], 1);
+        write(&queue, &renderer.atlas, 0, [0, 0], [aw, ah], &atlas_bytes);
+        let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+        renderer.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lyrics test"),
+            layout: &renderer.pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view(&renderer.atlas)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view(&renderer.cover)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&renderer.sampler),
+                },
+            ],
+        }));
+
+        // 1. High-frequency stripes minified 6x (48 texels -> 8 px) across 8 sub-pixel shifts.
+        // Without anisotropic minification filtering this strobes violently between ~0 and ~1.
+        let mut means = Vec::new();
+        for step in 0..8 {
+            let shift = step as f32 / 8.0;
+            let pixels = render_quad(
+                &mut renderer,
+                &device,
+                &queue,
+                [64, 64],
+                [16.0, 16.0 + shift, 24.0, 24.0 + shift],
+                [4.0, 4.0, 52.0, 52.0],
+                2.0,
+            );
+            let mut sum = 0.0_f32;
+            let mut count = 0_u32;
+            for y in 18..22 {
+                for x in 18..22 {
+                    sum += f32::from(pixels[(y * 64 + x) * 4]) / 255.0;
+                    count += 1;
+                }
+            }
+            means.push(sum / count as f32);
+        }
+        let lo = means.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = means.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            lo > 0.38 && hi < 0.62 && (hi - lo) < 0.08,
+            "minified glyph shimmered across sub-pixel shifts: {means:?}"
+        );
+
+        // 2. Empty glyph adjacent to a solid neighbour across epaint's 1-texel padding
+        // must show zero bleed even under 6x minification.
+        let empty = render_quad(
+            &mut renderer,
+            &device,
+            &queue,
+            [64, 64],
+            [16.0, 16.0, 24.0, 24.0],
+            [53.0, 4.0, 101.0, 52.0],
+            2.0,
+        );
+        let max_bleed = empty
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[0])
+            .max()
+            .unwrap_or(0);
+        assert_eq!(max_bleed, 0, "neighbour glyph bled across 1-texel padding");
     }
 }

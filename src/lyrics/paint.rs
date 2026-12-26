@@ -22,6 +22,10 @@ pub struct Vertex {
     tint: [f32; 4],
     material: [f32; 4],
     pattern: [f32; 2],
+    /// Uncropped glyph texel bounds `[min_x, min_y, max_x, max_y]` in atlas space,
+    /// used by the fragment shader's anisotropic minification filter to prevent
+    /// bleeding across neighbouring glyphs.
+    bounds: [f32; 4],
 }
 // The page can include several long lines and each partially filled glyph
 // can emit two quads. Bound the entire batch to 24 MiB, in complete quads.
@@ -241,7 +245,15 @@ struct Batch<'a> {
     resting_ink: Rect,
 }
 impl Batch<'_> {
-    fn quad(&mut self, area: Rect, uv: Rect, colour: [f32; 3], kind: f32, mask: f32) {
+    fn quad(
+        &mut self,
+        area: Rect,
+        uv: Rect,
+        colour: [f32; 3],
+        kind: f32,
+        mask: f32,
+        bounds: [f32; 4],
+    ) {
         if !area.is_positive() || self.alpha <= 0. || self.vertices.len() >= MAX_VERTICES {
             return;
         }
@@ -258,11 +270,12 @@ impl Batch<'_> {
                 tint: [colour[0], colour[1], colour[2], self.alpha],
                 material: [kind, self.light, mask, self.clip_bottom],
                 pattern: (select(uv).to_vec2() + self.pattern_offset).into(),
+                bounds,
             });
         }
     }
     fn solid(&mut self, r: Rect, colour: [f32; 3]) {
-        self.quad(r, Rect::ZERO, colour, 0., 1.);
+        self.quad(r, Rect::ZERO, colour, 0., 1., [0.; 4]);
     }
     fn poly(&mut self, corners: [Pos2; 4], colour: [f32; 3], alpha: f32) {
         let a = self.alpha * alpha;
@@ -276,6 +289,7 @@ impl Batch<'_> {
                 tint: [colour[0], colour[1], colour[2], a],
                 material: [0., self.light, 1., self.clip_bottom],
                 pattern: [0., 0.],
+                bounds: [0.; 4],
             });
         }
     }
@@ -299,6 +313,7 @@ impl Batch<'_> {
                 tint: [colour[0], colour[1], colour[2], self.alpha],
                 material: [-1.0, self.light, dark_flag, self.clip_bottom],
                 pattern: [aspect, niche],
+                bounds: [0.; 4],
             });
         }
     }
@@ -328,7 +343,7 @@ impl Batch<'_> {
         }
     }
     fn cover(&mut self, r: Rect) {
-        self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1.);
+        self.quad(r, rect(0., 0., 1., 1.), [1.; 3], 3., 1., [0.; 4]);
     }
     fn wall_album(&mut self, frame: &Frame, plane: Plane, cover: Rect, height: f32) {
         let dark = frame.style.dark_screen;
@@ -425,7 +440,20 @@ impl Batch<'_> {
                         uv.min.map(f32::from).into(),
                         uv.max.map(f32::from).into(),
                     );
-                    self.quad(area, texels, colour, if pixel { 1. } else { 2. }, 1.);
+                    let glyph_bounds = [
+                        f32::from(uv.min[0]),
+                        f32::from(uv.min[1]),
+                        f32::from(uv.max[0]),
+                        f32::from(uv.max[1]),
+                    ];
+                    self.quad(
+                        area,
+                        texels,
+                        colour,
+                        if pixel { 1. } else { 2. },
+                        1.,
+                        glyph_bounds,
+                    );
                 }
             }
             y += (credit.height() + gap) * fit;
@@ -780,7 +808,20 @@ impl Batch<'_> {
                 self.light = light;
                 let texels =
                     Rect::from_min_size(start + (r.min - bounds.min) / unit, r.size() / unit);
-                self.quad(r, texels, ink, if pixel { 1. } else { 2. }, mask);
+                let glyph_bounds = [
+                    f32::from(uv.min[0]),
+                    f32::from(uv.min[1]),
+                    f32::from(uv.max[0]),
+                    f32::from(uv.max[1]),
+                ];
+                self.quad(
+                    r,
+                    texels,
+                    ink,
+                    if pixel { 1. } else { 2. },
+                    mask,
+                    glyph_bounds,
+                );
             }
         }
     }
@@ -956,6 +997,7 @@ mod tests {
             material: [3., 1., 0., 0.],
             uv: [0.; 2],
             pattern: [0.; 2],
+            bounds: [0.; 4],
         };
         let mut data = vec![make(-0.5, 7., 0.75); 6];
         data.extend([make(0.5, 1., 0.25); 6]);
@@ -1967,6 +2009,46 @@ mod tests {
                 credit.galley.rows.len()
             );
             assert!(credit.galley.rows.len() <= 3);
+        }
+    }
+
+    #[test]
+    fn glyph_quads_carry_full_atlas_bounds_across_karaoke_splits() {
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(b"[00:00]A[00:01]B[00:02]"),
+            ..Default::default()
+        });
+        let style = Style {
+            mode: crate::lyrics::Mode::Wall,
+            pixel: false,
+            karaoke: true,
+            ..Default::default()
+        };
+        let frame = Frame::new(data, style, Pose::of(style), 500, 0, 16. / 9.);
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        paint(&frame, [1920., 1080.], &mut atlas, &mut vertices);
+        let glyphs: Vec<_> = vertices.iter().filter(|v| v.material[0] > 1.5).collect();
+        // 'A' is split into sung + unsung halves at 500 ms (25% through 2-char span).
+        assert_eq!(glyphs.len(), 18, "expected split glyph quads");
+        // The two halves of 'A' must share identical full glyph atlas bounds.
+        assert_eq!(
+            glyphs[0].bounds.map(f32::to_bits),
+            glyphs[6].bounds.map(f32::to_bits)
+        );
+        for v in glyphs {
+            let [x0, y0, x1, y1] = v.bounds;
+            assert!(x1 > x0 && y1 > y0, "invalid glyph bounds {:?}", v.bounds);
+            assert!(
+                v.uv[0] >= x0 - 1e-3 && v.uv[0] <= x1 + 1e-3,
+                "u {} outside [{x0}, {x1}]",
+                v.uv[0]
+            );
+            assert!(
+                v.uv[1] >= y0 - 1e-3 && v.uv[1] <= y1 + 1e-3,
+                "v {} outside [{y0}, {y1}]",
+                v.uv[1]
+            );
         }
     }
 }
