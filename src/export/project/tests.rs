@@ -440,7 +440,7 @@ fn display_changes_preserve_independent_cue_progress_and_resume_midway() {
     assert!((path.display(5 * 48000).1.page - 0.5).abs() < 1e-5);
 }
 
-fn demo_program(events: Value) -> Program {
+pub(in crate::export) fn demo_program(events: Value) -> Program {
     let tmp = tempfile::tempdir().unwrap();
     let mut doc = example(tmp.path());
     doc["timeline"] = events;

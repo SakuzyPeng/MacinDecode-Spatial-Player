@@ -146,7 +146,16 @@ impl Composition<'_> {
         // Video frames can fall between samples. Use the actual trim sample
         // for every frame, including when the start is just before a cue.
         let t = self.timeline;
-        let clock = [t.sample(self.index), t.start].map(|sample| {
+        // A project clip may start part way through a line change. Keep
+        // the outgoing row on the same clock as a render from song start.
+        let origin = t.start;
+        #[cfg(feature = "master-export")]
+        let origin = if self.stage.program.is_some() {
+            0
+        } else {
+            origin
+        };
+        let clock = [t.sample(self.index), origin].map(|sample| {
             assets.lyrics.as_ref().map_or(0, |doc| {
                 doc.clock(milliseconds(sample, t.rate), c.lyric_offset)
             })
@@ -789,6 +798,51 @@ mod lyric_tests {
                 assert_eq!(board.is_some(), mode.physical());
                 assert_eq!(rect == output, mode == Mode::Page);
             }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "master-export")]
+    fn a_project_clip_keeps_the_outgoing_comment_and_its_fade() {
+        let program = crate::export::project::tests::demo_program(serde_json::json!([
+            {"at":"00:00","scene":{"lyrics":"page","cover":"off"}}
+        ]));
+        let stage = Stage {
+            program: Some(Arc::new(program)),
+            assets: Some(Arc::new(Assets {
+                lyrics: LyricsDocument::parse(b"[00:00]old\n[00:07]new\n[00:11]next"),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let settings = Config::default();
+        let frame = Picture::default();
+        let lit = |start, index| {
+            let picture = Composition {
+                settings: &settings,
+                stage: &stage,
+                frame: &frame,
+                timeline: Timeline {
+                    start,
+                    end: 12 * 48_000,
+                    rate: 48_000,
+                    fps: 60,
+                },
+                index,
+            };
+            let (_, _, layer) = picture.layers(area(0., 0., 1920., 1080.));
+            layer
+                .unwrap()
+                .rows
+                .iter()
+                .find(|r| r.index == 0)
+                .unwrap()
+                .lit
+        };
+        for frame in 0..27 {
+            let whole = lit(0, 7 * 60 + frame);
+            assert!(whole > 0.);
+            assert_eq!(whole.to_bits(), lit(7 * 48_000, frame).to_bits());
         }
     }
 

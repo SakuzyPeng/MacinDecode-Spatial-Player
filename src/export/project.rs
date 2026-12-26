@@ -269,4 +269,4 @@ pub fn command() -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
