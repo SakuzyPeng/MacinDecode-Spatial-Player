@@ -44,8 +44,10 @@ player="${CARGO_TARGET_DIR:-target}/release/macindecode-spatial-player"
 | `source.path`、`source.kind` | `.wav`、`.bwf`、`.rf64` 和 `.bw64` 默认用 `adm`。其他扩展名用 `media`，走播放器的文件解码器。可显式指定类型。 |
 | `source.companion` | 仅 ADM 使用。配套发行文件可提供封面及原音轨。整曲 `original` 或 `dual` 时必填。校验时长允许相差一个母版采样，仍需确认混音和起点一致。 |
 | `source.cover` | 独立封面优先于内嵌封面。未指定时可从主媒体或 ADM 配套文件取图。显式要求展示封面却没有图像会报错。 |
-| `source.lyrics` | LRC、LRCX、TTML 或纯文本评论稿，最多 4 MiB。沿用歌词的时间、换句、翻译和逐字效果。普通媒体可回退至内嵌歌词，ADM 不取配套文件的歌词。工程不搜索相邻同名文件。 |
-| `source.lyrics_offset_ms` | 整数毫秒，正数使评论提前。与 LRC 自带偏移相加，只改变字幕时钟。 |
+| `source.lyrics` | LRC、LRCX、TTML 或纯文本歌词/评论稿，最多 4 MiB。沿用歌词的时间、换句、翻译和逐字效果。普通媒体可回退至内嵌歌词，ADM 不取配套文件的歌词。工程不搜索相邻同名文件。 |
+| `source.lyrics_offset_ms` | 整数毫秒，正数使 `source.lyrics` 提前。与 LRC 自带偏移相加，只改变字幕时钟。 |
+| `source.subtitles` | 可选的独立底部字幕/评论稿（同样支持 LRC、LRCX、TTML 或纯文本，最多 4 MiB）。可与 `source.lyrics` 同时使用，例如前墙 `screen` / `wall` 播放逐字原曲歌词，同时底部显示开场介绍或混音师评论轨。 |
+| `source.subtitles_offset_ms` | 整数毫秒，正数使 `source.subtitles` 提前。仅作用于独立底部字幕。 |
 | `source.title`、`source.artist` | 显式值覆盖内嵌信息。缺少标题时用主素材文件名。 |
 
 ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM 原始轨号。AC-4、E-AC-3 和 APAC 按实际解码结果显示对象或声道。遇到 JOC 绑定失败，请检查命令行中的兼容声道提示。发行文件的对象序号不能用来核对母版轨号。
@@ -123,6 +125,7 @@ ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM
 | `room` | 布尔值。展示房间时展开空间、升起墙体，隐藏时回到对象坐标框。 |
 | `posture` | `auto` 默认随房间落座。`standing` 和 `seated` 可单独覆盖，再写 `auto` 恢复。坐站不移动听音原点或第一人称机位。 |
 | `lyrics` | `off` 关闭，`subtitles` 底部字幕，`screen` 屏幕，`wall` 歌词墙，`page` 整页。无文字也无可用版面封面时自动收起。 |
+| `subtitles` | 布尔值。开关独立底部字幕轨（`source.subtitles`），切换时平滑淡入淡出。提供 `source.subtitles` 时默认开启；与 `source.lyrics` 共用时主歌词默认放入 `screen`，进入 `page` 整页时自动退让。不可与 `lyrics: "subtitles"` 同时占用底部槽位。 |
 | `cover` | `off` 隐藏，`badge` 角标，`wall` 封面上墙并配字幕，`screen` 放在屏幕，`layout` 随当前布局。封面与评论共用前墙。两项同时指定时，`lyrics` 决定最终布局。 |
 | `labels`、`trails` | 布尔值。分别控制编号和轨迹。关闭轨迹也关闭地面标记。 |
 
@@ -132,7 +135,7 @@ ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM
 - `projection` 可选 `perspective` 或 `orthographic`。`auto_fit` 根据整曲外景取样统一放宽视野，保留相对缩放。紧凑配色未手动指定 `height` 或 `target` 时默认开启。需要精确控制裁切时可显式关闭。
 - `meters` 是电平面板，`db` 是对象读数，`plan` 是第一人称小地图，`hud` 是信息叠层。`readout` 可用 `fast` 或 `momentary`。电平面板最多容纳 22 路全频元素。母版按 9 路全频 BED 加对象数计算，超过容量请设 `"meters": false`。标注和小地图支持母版的所有分组。
 - `fade_for_lyrics` 控制遮挡嵌入式歌词或封面时的淡化。`hide_objects` 控制嵌入式显示时隐藏对象。工程不随静音淡出对象。《Dead》模板也关闭了前述两项。
-- `pixel`、`dark_screen`、`karaoke` 分别控制像素风格、深色屏幕和逐字高亮。`translation` 可用 `all`、`current`、`none`、`only`。`effect` 可用 `cut`、`type`、`wipe`、`glitch`、`dissolve`、`slide`。
+- `pixel`、`dark_screen`、`karaoke` 分别控制像素风格、深色屏幕和逐字高亮。`translation` 可用 `all`、`current`、`none`、`only`。`effect` 可用 `cut`、`type`、`wipe`、`glitch`、`dissolve`、`slide`；`subtitles_effect` 可单独为 `source.subtitles` 覆盖换句效果。
 
 ## 画面与声音设置
 

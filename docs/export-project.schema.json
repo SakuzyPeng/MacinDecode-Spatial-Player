@@ -1104,6 +1104,23 @@
             "null"
           ]
         },
+        "subtitles": {
+          "description": "Show the separate source.subtitles card at the bottom. Defaults to true when source.subtitles is set.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "subtitles_effect": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Effect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "trails": {
           "type": [
             "boolean",
@@ -1160,6 +1177,18 @@
           },
           "required": [
             "lyrics"
+          ]
+        },
+        {
+          "properties": {
+            "subtitles": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "subtitles"
           ]
         },
         {
@@ -1262,6 +1291,13 @@
             "null"
           ]
         },
+        "subtitles": {
+          "description": "Toggle the separate source.subtitles card with a smooth fade.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "trails": {
           "type": [
             "boolean",
@@ -1326,6 +1362,21 @@
           "description": "ADM BWF or a media file supported by the player.",
           "minLength": 1,
           "type": "string"
+        },
+        "subtitles": {
+          "description": "Optional separate bottom subtitle or commentary track shown alongside an embedded display.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtitles_offset_ms": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "title": {
           "type": [

@@ -21,6 +21,7 @@ const INITIAL_VERTEX_CAPACITY: u64 = 4096;
 /// Pipelines and buffers, stored in egui's cross-frame resource map.
 pub struct SceneRenderer {
     lyrics: Option<super::lyrics_gpu::Renderer>,
+    subtitles: Option<super::lyrics_gpu::Renderer>,
     solid: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
     decal: wgpu::RenderPipeline,
@@ -141,6 +142,7 @@ impl SceneRenderer {
         let mix_body = composite_pipeline(device, &composite_layout, target_format, Some(samples));
         Self {
             lyrics: None,
+            subtitles: None,
             solid: build("scene3d_solid", ScenePass::Solid),
             line: build("scene3d_line", ScenePass::Line),
             decal: build("scene3d_decal", ScenePass::Decal),
@@ -466,6 +468,7 @@ pub struct SceneCallback {
     slot: TargetSlot,
     body_fade: Option<BodyFade>,
     lyrics: Option<crate::lyrics::layout::Frame>,
+    subtitles: Option<crate::lyrics::layout::Frame>,
     rect: eframe::egui::Rect,
     view_projection: Matrix4,
     vertices: Vec<Vertex>,
@@ -529,6 +532,7 @@ impl SceneCallback {
             slot: TargetSlot::Scene,
             body_fade: mesh.body_fade,
             lyrics: None,
+            subtitles: None,
             rect: eframe::egui::Rect::NOTHING,
             view_projection,
             vertices,
@@ -543,10 +547,14 @@ impl SceneCallback {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.vertices.is_empty() && self.lyrics.is_none()
+        self.vertices.is_empty() && self.lyrics.is_none() && self.subtitles.is_none()
     }
     pub fn with_lyrics(mut self, frame: Option<crate::lyrics::layout::Frame>) -> Self {
         self.lyrics = frame;
+        self
+    }
+    pub fn with_subtitles(mut self, frame: Option<crate::lyrics::layout::Frame>) -> Self {
+        self.subtitles = frame;
         self
     }
 
@@ -613,6 +621,18 @@ impl SceneCallback {
                 })
                 .prepare(frame, device, queue, viewport);
         }
+        if let Some(frame) = &self.subtitles {
+            renderer
+                .subtitles
+                .get_or_insert_with(|| {
+                    super::lyrics_gpu::Renderer::new(
+                        device,
+                        renderer.target_format,
+                        renderer.samples,
+                    )
+                })
+                .prepare(frame, device, queue, viewport);
+        }
         queue.write_buffer(&renderer.uniforms, 64, bytemuck::bytes_of(&highlights));
         queue.write_buffer(
             &renderer.uniforms,
@@ -660,10 +680,14 @@ impl SceneCallback {
         viewport: [f32; 2],
         omit_body: Option<BodyFade>,
     ) {
-        let (top, height) = self.lyrics.as_ref().map_or((0., viewport[1]), |frame| {
-            let top = frame.scene_uv.top() * viewport[1];
-            (top, (frame.scene_uv.bottom() * viewport[1] - top).max(0.))
-        });
+        let mut uv_top: f32 = 0.;
+        let mut uv_bottom: f32 = 1.;
+        for frame in self.lyrics.iter().chain(self.subtitles.iter()) {
+            uv_top = uv_top.max(frame.scene_uv.top());
+            uv_bottom = uv_bottom.min(frame.scene_uv.bottom());
+        }
+        let top = uv_top * viewport[1];
+        let height = (uv_bottom * viewport[1] - top).max(0.);
         let scene_viewport = |pass: &mut wgpu::RenderPass<'_>| {
             pass.set_viewport(0., top, viewport[0], height, 0., 1.);
         };
@@ -709,6 +733,12 @@ impl SceneCallback {
         if !physical
             && self.lyrics.is_some()
             && let Some(layer) = &renderer.lyrics
+        {
+            pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
+            layer.paint(pass);
+        }
+        if self.subtitles.is_some()
+            && let Some(layer) = &renderer.subtitles
         {
             pass.set_viewport(0., 0., viewport[0], viewport[1], 0., 1.);
             layer.paint(pass);

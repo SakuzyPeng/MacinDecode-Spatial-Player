@@ -205,6 +205,13 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
         job.source.cover.as_deref(),
         job.source.lyrics.as_deref(),
     )?;
+    let subtitles = job
+        .source
+        .subtitles
+        .as_deref()
+        .map(Assets::for_subtitles)
+        .transpose()?
+        .map(Arc::new);
     if job.kind == SourceKind::Adm && job.source.lyrics.is_none() {
         assets.lyrics = None;
     }
@@ -239,7 +246,7 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
         (job.output.start.is_none() && job.output.end.is_none()).then_some(input.frames);
     let room = room(job, input.array)?;
     let program = super::Program {
-        scene: super::scene::ScenePath::compile(job, input.rate, &assets),
+        scene: super::scene::ScenePath::compile(job, input.rate, &assets)?,
         camera: super::camera::CameraPath::compile(job, input.rate, input.frames, room.as_ref())?,
         controls: super::timeline::Controls::compile(&job.video, input.rate, &job.cues),
     };
@@ -248,6 +255,7 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
         master: input.master,
         title: assets.title.clone(),
         assets: Some(Arc::new(assets)),
+        subtitles,
         camera: job.camera,
         seated: job.scene.posture == Some(Posture::Seated),
         room,

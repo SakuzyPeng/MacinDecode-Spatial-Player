@@ -267,6 +267,17 @@ pub(super) fn audio(
     Ok(())
 }
 
+pub(super) fn effect(e: Effect) -> lyrics::Effect {
+    match e {
+        Effect::Cut => lyrics::Effect::Cut,
+        Effect::Type => lyrics::Effect::Type,
+        Effect::Slide => lyrics::Effect::Slide,
+        Effect::Glitch => lyrics::Effect::Glitch,
+        Effect::Dissolve => lyrics::Effect::Dissolve,
+        Effect::Wipe => lyrics::Effect::Wipe,
+    }
+}
+
 pub(super) fn layout(v: Layout) -> lyrics::Mode {
     match v {
         Layout::Off => lyrics::Mode::Off,
@@ -323,14 +334,7 @@ pub(super) fn scene(c: &mut Config, base: &mut Camera, v: &Scene) {
         };
     }
     if let Some(e) = v.effect {
-        c.lyrics.effect = match e {
-            Effect::Cut => lyrics::Effect::Cut,
-            Effect::Type => lyrics::Effect::Type,
-            Effect::Slide => lyrics::Effect::Slide,
-            Effect::Glitch => lyrics::Effect::Glitch,
-            Effect::Dissolve => lyrics::Effect::Dissolve,
-            Effect::Wipe => lyrics::Effect::Wipe,
-        };
+        c.lyrics.effect = effect(e);
     }
     if let Some(projection) = v.projection {
         let mode = match projection {

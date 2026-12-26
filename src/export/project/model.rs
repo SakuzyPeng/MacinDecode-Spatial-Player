@@ -41,6 +41,9 @@ pub(super) struct Source {
     /// Explicit LRC, LRCX, TTML or plain text commentary overrides embedded lyrics.
     pub lyrics: Option<PathBuf>,
     pub lyrics_offset_ms: Option<i32>,
+    /// Optional separate bottom subtitle or commentary track shown alongside an embedded display.
+    pub subtitles: Option<PathBuf>,
+    pub subtitles_offset_ms: Option<i32>,
     pub title: Option<String>,
     pub artist: Option<String>,
 }
@@ -167,6 +170,9 @@ pub(super) struct Scene {
     pub room: Option<bool>,
     pub posture: Option<Posture>,
     pub lyrics: Option<Layout>,
+    /// Show the separate source.subtitles card at the bottom. Defaults to true when source.subtitles is set.
+    pub subtitles: Option<bool>,
+    pub subtitles_effect: Option<Effect>,
     pub cover: Option<Cover>,
     pub labels: Option<bool>,
     pub trails: Option<bool>,
@@ -255,6 +261,8 @@ pub(super) struct SceneAction {
     pub room: Option<bool>,
     pub posture: Option<Posture>,
     pub lyrics: Option<Layout>,
+    /// Toggle the separate source.subtitles card with a smooth fade.
+    pub subtitles: Option<bool>,
     pub cover: Option<Cover>,
     /// Labels and trails switch at the start of this cue.
     pub labels: Option<bool>,
@@ -317,6 +325,7 @@ pub(super) fn schema() -> Value {
         ("Source", "path"),
         ("Source", "companion"),
         ("Source", "lyrics"),
+        ("Source", "subtitles"),
         ("Source", "cover"),
         ("Output", "path"),
         ("Room", "manifest"),
@@ -375,12 +384,25 @@ pub(super) fn schema() -> Value {
         prop["minimum"] = json!(0);
         prop["maximum"] = json!(6_000_000);
     }
+    require_any_of(defs);
+    doc
+}
+
+fn require_any_of(defs: &mut Value) {
     for (name, keys) in [
         ("Cue", &["camera", "head", "scene", "binaural"][..]),
         ("HeadAction", &["yaw", "pitch", "roll"]),
         (
             "SceneAction",
-            &["room", "posture", "lyrics", "cover", "labels", "trails"],
+            &[
+                "room",
+                "posture",
+                "lyrics",
+                "subtitles",
+                "cover",
+                "labels",
+                "trails",
+            ],
         ),
         (
             "CameraAction",
@@ -404,5 +426,4 @@ pub(super) fn schema() -> Value {
                 .collect::<Vec<_>>()
         );
     }
-    doc
 }

@@ -43,6 +43,8 @@ pub struct Stage {
     pub(crate) program: Option<Arc<super::project::Program>>,
     pub master: Option<MasterView>,
     pub assets: Option<Arc<Assets>>,
+    #[cfg(feature = "master-export")]
+    pub subtitles: Option<Arc<Assets>>,
     pub title: String,
     pub camera: Camera,
     pub figure: Figure,
@@ -116,9 +118,66 @@ impl Composition<'_> {
         }
         Stages::at(room.map_or(0., |r| r.progress)).with_seating(f32::from(self.stage.seated))
     }
+    #[cfg(feature = "master-export")]
+    fn subtitle_layer(&self, stage: Rect, page: f32) -> Option<Frame> {
+        let assets = self.stage.subtitles.as_ref()?;
+        let (p, at) = self.program()?;
+        let shown = (p.subtitles_shown(at) * (1. - page)).clamp(0., 1.);
+        if shown <= 0. {
+            return None;
+        }
+        let t = self.timeline;
+        let offset = p.subtitles_offset();
+        let clock = [t.sample(self.index), 0].map(|sample| {
+            assets
+                .lyrics
+                .as_ref()
+                .map_or(0, |doc| doc.clock(milliseconds(sample, t.rate), offset))
+        });
+        let pose = Pose {
+            shown,
+            physical: 0.,
+            page: 0.,
+            full: 0.,
+            outside: 0.,
+        };
+        let aspect = stage.aspect_ratio();
+        let mut frame = Frame::sample(
+            assets.clone(),
+            p.subtitles_style(),
+            pose,
+            clock,
+            0,
+            aspect,
+            None,
+        );
+        if frame.video_card.is_none() {
+            let dx = 0.018 / aspect.max(1.);
+            frame.video_card = Some(area(dx, 0., 1. - 2. * dx, 1.));
+        }
+        if self.settings.hdr {
+            frame.lights = self
+                .settings
+                .levels
+                .resolve(self.settings.peak)
+                .lyric_lights()
+                .0;
+        }
+        Some(frame)
+    }
+
+    #[cfg(not(feature = "master-export"))]
+    #[allow(
+        clippy::unused_self,
+        reason = "matches the master-export method signature"
+    )]
+    fn subtitle_layer(&self, _stage: Rect, _page: f32) -> Option<Frame> {
+        None
+    }
+
     /// Project animations and lyrics share the source clock. The GUI and
     /// legacy master commands keep their original clip-relative motion.
-    fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>) {
+    fn layers(&self, stage: Rect) -> (Camera, Option<Board>, Option<Frame>, Option<Frame>) {
         let room = self.room();
         let (camera, _) = screen::place(
             self.camera(),
@@ -126,11 +185,12 @@ impl Composition<'_> {
             None,
             0,
         );
+        let (style, pose, art) = self.display();
+        let subtitles = self.subtitle_layer(stage, pose.page);
         let Some(assets) = self.stage.assets.as_ref() else {
-            return (camera, None, None);
+            return (camera, None, None, subtitles);
         };
         let c = self.settings;
-        let (style, pose, art) = self.display();
         let badge = art.map_or_else(
             || {
                 c.cover_badge
@@ -141,7 +201,7 @@ impl Composition<'_> {
             |mix| mix.badge > 0.,
         );
         if pose.shown <= 0. && !badge {
-            return (camera, None, None);
+            return (camera, None, None, subtitles);
         }
         // Video frames can fall between samples. Use the actual trim sample
         // for every frame, including when the start is just before a cue.
@@ -169,6 +229,9 @@ impl Composition<'_> {
             stage.aspect_ratio(),
             None,
         );
+        if let Some(sub) = &subtitles {
+            layer.scene_uv.max.y = layer.scene_uv.max.y.min(sub.scene_uv.max.y);
+        }
         if let Some(mix) = art {
             layer.art_mix = Some(mix);
             if mix.layout > 0. && mix.layout < 1. {
@@ -190,7 +253,7 @@ impl Composition<'_> {
             let h = edge / stage.height();
             layer.add_badge(area(0.022 * w, 0.022 * h, 0.133 * w, 0.133 * h));
         }
-        (camera, board, Some(layer))
+        (camera, board, Some(layer), subtitles)
     }
     fn scale(rect: Rect) -> f32 {
         rect.width().min(rect.height()) / 540.0
@@ -349,12 +412,16 @@ impl Composition<'_> {
     }
     pub fn geometry(&self, rect: Rect, mesh: &mut MeshBuilder) -> SceneCallback {
         let stage = self.stage_rect(rect);
-        let (camera, board, layer) = self.layers(stage);
-        let scene_rect = layer.as_ref().map_or(stage, |f| f.scene_rect(stage));
+        let (camera, board, layer, subtitles) = self.layers(stage);
+        let scene_rect = layer
+            .as_ref()
+            .or(subtitles.as_ref())
+            .map_or(stage, |f| f.scene_rect(stage));
         if self.page() {
             mesh.clear();
             return SceneCallback::new(mesh, camera.view_projection(stage.aspect_ratio()))
-                .with_lyrics(layer);
+                .with_lyrics(layer)
+                .with_subtitles(subtitles);
         }
         let room = self.room();
         let frame = self.scene(room.is_some());
@@ -393,6 +460,7 @@ impl Composition<'_> {
         );
         SceneCallback::new(mesh, camera.view_projection(scene_rect.aspect_ratio()))
             .with_lyrics(layer)
+            .with_subtitles(subtitles)
     }
     fn db(&self, level: f32) -> String {
         if level < 0.00001 {
@@ -415,8 +483,11 @@ impl Composition<'_> {
         let stage = self.stage_rect(rect);
         let stage_painter = painter.with_clip_rect(stage);
         let mono = FontId::monospace(10.5 * scale);
-        let (camera, _, layer) = self.layers(stage);
-        let scene_rect = layer.as_ref().map_or(stage, |f| f.scene_rect(stage));
+        let (camera, _, layer, subtitles) = self.layers(stage);
+        let scene_rect = layer
+            .as_ref()
+            .or(subtitles.as_ref())
+            .map_or(stage, |f| f.scene_rect(stage));
         if !layer.as_ref().is_some_and(|f| f.style.hides_objects()) {
             let protected = layer.as_ref().and_then(|f| f.protected(stage));
             self.annotate(&stage_painter, &camera, scene_rect, scale, protected);
@@ -734,7 +805,7 @@ mod lyric_tests {
                 },
                 index: u64::from(config.fps),
             };
-            let (_, board, layer) = picture.layers(rect);
+            let (_, board, layer, _) = picture.layers(rect);
             let layer = layer.unwrap();
             assert!(layer.rows.is_empty() && layer.video_card.is_none());
             assert_eq!(layer.cover.is_some(), mode != Mode::Off);
@@ -781,7 +852,7 @@ mod lyric_tests {
                 };
                 let rect = area(0., 0., 1080., 1920.);
                 let output = picture.stage_rect(rect);
-                let (_, board, layer) = picture.layers(output);
+                let (_, board, layer, _) = picture.layers(output);
                 if mode == Mode::Off {
                     assert!(layer.is_none());
                     continue;
@@ -830,7 +901,7 @@ mod lyric_tests {
                 },
                 index,
             };
-            let (_, _, layer) = picture.layers(area(0., 0., 1920., 1080.));
+            let (_, _, layer, _) = picture.layers(area(0., 0., 1920., 1080.));
             layer
                 .unwrap()
                 .rows
@@ -844,6 +915,58 @@ mod lyric_tests {
             assert!(whole > 0.);
             assert_eq!(whole.to_bits(), lit(7 * 48_000, frame).to_bits());
         }
+    }
+
+    #[test]
+    #[cfg(feature = "master-export")]
+    fn dual_screen_lyrics_and_bottom_subtitles_share_scene_viewport() {
+        let program = crate::export::project::tests::demo_dual_program(serde_json::json!([
+            {"at":"00:00","scene":{"lyrics":"screen","subtitles":true,"cover":"off"}},
+            {"at":"00:02","scene":{"lyrics":"page","duration":0}}
+        ]));
+        let stage = Stage {
+            program: Some(Arc::new(program)),
+            assets: Some(Arc::new(Assets {
+                lyrics: LyricsDocument::parse(b"[00:00]Song lyric"),
+                ..Default::default()
+            })),
+            subtitles: Some(Arc::new(Assets {
+                lyrics: LyricsDocument::parse(b"[00:00]Commentary line"),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let settings = Config::default();
+        let frame = Picture::default();
+        let at = |index| {
+            let picture = Composition {
+                settings: &settings,
+                stage: &stage,
+                frame: &frame,
+                timeline: Timeline {
+                    start: 0,
+                    end: 4 * 48_000,
+                    rate: 48_000,
+                    fps: 60,
+                },
+                index,
+            };
+            picture.layers(area(0., 0., 1920., 1080.))
+        };
+        let (_, board, screen, subs) = at(30);
+        let screen = screen.unwrap();
+        let subs = subs.unwrap();
+        assert!(board.is_some());
+        assert_eq!(screen.style.mode, Mode::Screen);
+        assert_eq!(subs.style.mode, Mode::Subtitles);
+        assert!(subs.scene_uv.max.y < 1.);
+        assert!((screen.scene_uv.max.y - subs.scene_uv.max.y).abs() < 1e-6);
+        assert!(screen.rows.iter().any(|r| r.text(&screen) == "Song lyric"));
+        assert!(subs.rows.iter().any(|r| r.text(&subs) == "Commentary line"));
+        // Entering full-page mode yields the bottom subtitle card automatically.
+        let (_, _, page, page_subs) = at(150);
+        assert!(page.unwrap().pose.page >= 1.);
+        assert!(page_subs.is_none());
     }
 
     #[test]
@@ -878,7 +1001,7 @@ mod lyric_tests {
                     timeline: t,
                     index,
                 };
-                let (_, _, layer) = picture.layers(area(0., 0., 1920., 1080.));
+                let (_, _, layer, _) = picture.layers(area(0., 0., 1920., 1080.));
                 let layer = layer.unwrap();
                 let mut rows = layer.rows.iter().filter(|r| r.index == 0);
                 let lit = rows.next().unwrap().lit;

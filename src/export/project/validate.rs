@@ -93,6 +93,7 @@ pub(super) fn timeline(events: &[Cue]) -> Result<(), String> {
                     ("room", s.room.is_some()),
                     ("posture", s.posture.is_some()),
                     ("lyrics", s.lyrics.is_some()),
+                    ("subtitles", s.subtitles.is_some()),
                     ("cover", s.cover.is_some()),
                     ("labels", s.labels.is_some()),
                     ("trails", s.trails.is_some()),

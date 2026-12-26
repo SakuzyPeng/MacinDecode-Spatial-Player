@@ -181,6 +181,16 @@ impl Assets {
         Ok(assets)
     }
 
+    /// Separate bottom subtitle or commentary document for dual-text export.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn for_subtitles(path: &Path) -> Result<Self, String> {
+        let mut assets = Self::default();
+        assets
+            .external(path.to_owned())
+            .map_err(|e| format!("source.subtitles ({}): {e}", path.display()))?;
+        Ok(assets)
+    }
+
     pub(crate) fn load(media: &MediaSource, manual: &Path, folder: &Path) -> Self {
         let path = media.path();
         let mut assets = Self::default();

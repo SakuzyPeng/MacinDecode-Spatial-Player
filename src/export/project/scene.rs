@@ -79,23 +79,58 @@ pub(super) struct ScenePath {
     style: Switch<Style>,
     pose: Track<Pose>,
     art: Track<ArtMix>,
+    subtitles: Track<f32>,
+    subtitles_style: Style,
+    subtitles_offset: i32,
+}
+
+fn check_subtitles_slot(
+    style: Style,
+    subtitles_on: bool,
+    assets: &Assets,
+    cue: Option<usize>,
+) -> Result<(), String> {
+    if subtitles_on && assets.lyrics.is_some() && style.mode == crate::lyrics::Mode::Subtitles {
+        let where_at = cue.map_or_else(
+            || "scene.subtitles".to_owned(),
+            |i| format!("timeline[{i}].scene"),
+        );
+        return Err(format!(
+            "{where_at}: cannot show source.subtitles while scene.lyrics is also subtitles; use screen, wall, page or off for scene.lyrics, or turn scene.subtitles off"
+        ));
+    }
+    Ok(())
 }
 
 impl ScenePath {
-    pub fn compile(job: &Resolved, rate: u32, assets: &Assets) -> Self {
+    pub fn compile(job: &Resolved, rate: u32, assets: &Assets) -> Result<Self, String> {
         let mut display = Display {
             style: job.video.lyrics,
             badge: job.video.cover_badge,
         };
-        let (style, mut pose, mut art) = display.state(assets);
+        let (mut style, mut pose, mut art) = display.state(assets);
+        let mut sub_on = job.source.subtitles.is_some() && job.scene.subtitles.unwrap_or(true);
+        check_subtitles_slot(style, sub_on, assets, None)?;
+        let mut subtitles_style = job.video.lyrics;
+        subtitles_style.mode = crate::lyrics::Mode::Subtitles;
+        subtitles_style.cover = false;
+        subtitles_style.page_cover = None;
+        subtitles_style.wall_cover = false;
+        subtitles_style.screen_cover = false;
+        if let Some(effect) = job.scene.subtitles_effect {
+            subtitles_style.effect = settings::effect(effect);
+        }
         let mut path = Self {
             room: Track::new(f32::from(job.video.room)),
             posture: Track::new(seat(job.scene.posture.unwrap_or(Posture::Auto))),
             style: Switch::new(style),
             pose: Track::new(pose),
             art: Track::new(art),
+            subtitles: Track::new(f32::from(sub_on)),
+            subtitles_style,
+            subtitles_offset: job.source.subtitles_offset_ms.unwrap_or(0),
         };
-        for cue in &job.cues {
+        for (index, cue) in job.cues.iter().enumerate() {
             let Some(action) = cue.scene else {
                 continue;
             };
@@ -123,7 +158,8 @@ impl ScenePath {
             }
             if action.lyrics.is_some() || action.cover.is_some() {
                 display.apply(action);
-                let (style, next_pose, next_art) = display.state(assets);
+                let (next_style, next_pose, next_art) = display.state(assets);
+                style = next_style;
                 let t = transition(0.62, Easing::Smootherstep);
                 path.style.set(at, style);
                 if pose != next_pose {
@@ -135,8 +171,29 @@ impl ScenePath {
                     art = next_art;
                 }
             }
+            if let Some(on) = action.subtitles {
+                let next = on && job.source.subtitles.is_some();
+                if sub_on != next {
+                    path.subtitles
+                        .set(transition(0.62, Easing::Smootherstep), f32::from(next));
+                    sub_on = next;
+                }
+            }
+            if action.lyrics.is_some() || action.cover.is_some() || action.subtitles.is_some() {
+                check_subtitles_slot(style, sub_on, assets, Some(index))?;
+            }
         }
-        path
+        Ok(path)
+    }
+
+    pub fn subtitles_shown(&self, sample: u64) -> f32 {
+        self.subtitles.value(sample)
+    }
+    pub fn subtitles_style(&self) -> Style {
+        self.subtitles_style
+    }
+    pub fn subtitles_offset(&self) -> i32 {
+        self.subtitles_offset
     }
 
     pub fn room(&self, sample: u64) -> f32 {

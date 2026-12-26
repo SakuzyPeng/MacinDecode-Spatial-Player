@@ -30,6 +30,15 @@ impl Program {
     ) {
         self.scene.display(sample)
     }
+    pub(super) fn subtitles_shown(&self, sample: u64) -> f32 {
+        self.scene.subtitles_shown(sample)
+    }
+    pub(super) fn subtitles_style(&self) -> crate::lyrics::Style {
+        self.scene.subtitles_style()
+    }
+    pub(super) fn subtitles_offset(&self) -> i32 {
+        self.scene.subtitles_offset()
+    }
     pub(super) fn camera(&self, sample: u64) -> Camera {
         self.camera.value(sample)
     }
@@ -93,6 +102,7 @@ fn resolve_paths(
     for (name, path) in [
         ("source.cover", &mut source.cover),
         ("source.lyrics", &mut source.lyrics),
+        ("source.subtitles", &mut source.subtitles),
         ("source.companion", &mut source.companion),
     ] {
         if let Some(path) = path {
@@ -196,11 +206,28 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
             return Err("scene.palette: compact and amber require ADM object names".into());
         }
     }
-    if scene.lyrics.is_none()
-        && (source.lyrics.is_some() || scene.cover == Some(model::Cover::Wall))
-        && config.lyrics.mode == crate::lyrics::Mode::Off
+    if source.subtitles.is_none()
+        && (scene.subtitles == Some(true)
+            || timeline
+                .iter()
+                .any(|c| c.scene.is_some_and(|s| s.subtitles == Some(true))))
     {
-        config.lyrics.mode = crate::lyrics::Mode::Subtitles;
+        return Err("source.subtitles: scene.subtitles requires a subtitle file".into());
+    }
+    if scene.lyrics.is_none() {
+        if source.subtitles.is_some()
+            && source.lyrics.is_some()
+            && matches!(
+                config.lyrics.mode,
+                crate::lyrics::Mode::Off | crate::lyrics::Mode::Subtitles
+            )
+        {
+            config.lyrics.mode = crate::lyrics::Mode::Screen;
+        } else if (source.lyrics.is_some() || scene.cover == Some(model::Cover::Wall))
+            && config.lyrics.mode == crate::lyrics::Mode::Off
+        {
+            config.lyrics.mode = crate::lyrics::Mode::Subtitles;
+        }
     }
     settings::scene(&mut config, &mut camera, &scene);
     config.lyric_offset = source.lyrics_offset_ms.unwrap_or(0);

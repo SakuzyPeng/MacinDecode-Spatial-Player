@@ -476,7 +476,7 @@ fn explicit_posture_can_override_and_return_to_the_moving_room() {
         {"at":"00:08","scene":{"posture":"seated","room":false,"duration":2}}
     ]);
     let job = read(tmp.path(), &doc).unwrap();
-    let scene = scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default());
+    let scene = scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default()).unwrap();
     let at = |ms: u64| scene.stages(48 * ms);
     assert!(at(0).sit < 0.001);
     assert!(at(2000).rise > 0. && at(2000).rise < 1.);
@@ -507,7 +507,7 @@ fn display_changes_preserve_independent_cue_progress_and_resume_midway() {
         art: Some(Arc::new(TrackArtwork::new([1, 1], vec![255; 4]))),
         ..Default::default()
     };
-    let path = scene::ScenePath::compile(&job, 48000, &assets);
+    let path = scene::ScenePath::compile(&job, 48000, &assets).unwrap();
     let (_, p, cover) = path.display(2 * 48000);
     assert!((cover.wall - 0.5).abs() < 1e-6 && (cover.badge - 0.5).abs() < 1e-6);
     assert!(p.subtitle() > 0.999);
@@ -522,6 +522,84 @@ fn display_changes_preserve_independent_cue_progress_and_resume_midway() {
     assert!((path.display(5 * 48000).1.page - 0.5).abs() < 1e-5);
 }
 
+#[test]
+fn dual_text_tracks_place_lyrics_on_screen_and_commentary_at_bottom() {
+    use crate::lyrics::{Assets, Effect, LyricsDocument, Mode};
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("song.lrc"), "[00:00.00]Lyric line\n").unwrap();
+    fs::write(tmp.path().join("notes.ttml"), "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"0s\" end=\"5s\">Intro note</p></div></body></tt>").unwrap();
+
+    // Dual tracks with unspecified scene.lyrics default the primary display to Screen.
+    let mut doc = example(tmp.path());
+    doc["source"]["lyrics"] = json!("song.lrc");
+    doc["source"]["subtitles"] = json!("notes.ttml");
+    doc["source"]["subtitles_offset_ms"] = json!(150);
+    doc["scene"] = json!({"subtitles_effect":"type","effect":"cut"});
+    doc["timeline"] = json!([
+        {"at":"00:02","scene":{"subtitles":false,"duration":2,"easing":"linear"}},
+        {"at":"00:05","scene":{"subtitles":true,"duration":1,"easing":"linear"}}
+    ]);
+    let job = read(tmp.path(), &doc).unwrap();
+    let assets = Assets {
+        lyrics: LyricsDocument::parse(b"[00:00.00]Lyric line"),
+        ..Default::default()
+    };
+    let path = scene::ScenePath::compile(&job, 48000, &assets).unwrap();
+    assert_eq!(path.display(0).0.mode, Mode::Screen);
+    assert_eq!(path.subtitles_style().mode, Mode::Subtitles);
+    assert_eq!(path.subtitles_style().effect, Effect::Type);
+    assert_eq!(path.subtitles_offset(), 150);
+    assert!((path.subtitles_shown(0) - 1.).abs() < 1e-6);
+    assert!((path.subtitles_shown(3 * 48000) - 0.5).abs() < 1e-6);
+    assert!(path.subtitles_shown(4 * 48000) < 1e-6);
+    assert!((path.subtitles_shown(6 * 48000) - 1.).abs() < 1e-6);
+
+    // Reject both sources fighting for the bottom subtitle slot.
+    let mut conflict = example(tmp.path());
+    conflict["source"]["lyrics"] = json!("song.lrc");
+    conflict["source"]["subtitles"] = json!("notes.ttml");
+    conflict["scene"] = json!({"lyrics":"subtitles","subtitles":true});
+    let conflict_job = read(tmp.path(), &conflict).unwrap();
+    let err = scene::ScenePath::compile(&conflict_job, 48000, &assets)
+        .err()
+        .unwrap();
+    assert!(err.contains("scene.subtitles"), "{err}");
+
+    // Turning scene.subtitles off before switching scene.lyrics to subtitles is allowed.
+    let mut handoff = example(tmp.path());
+    handoff["source"]["lyrics"] = json!("song.lrc");
+    handoff["source"]["subtitles"] = json!("notes.ttml");
+    handoff["scene"] = json!({"lyrics":"screen","subtitles":true});
+    handoff["timeline"] = json!([
+        {"at":"00:03","scene":{"lyrics":"subtitles","subtitles":false,"duration":1}}
+    ]);
+    let handoff_job = read(tmp.path(), &handoff).unwrap();
+    assert!(scene::ScenePath::compile(&handoff_job, 48000, &assets).is_ok());
+
+    // Requesting scene.subtitles without source.subtitles fails early.
+    let mut missing = example(tmp.path());
+    missing["scene"] = json!({"subtitles":true});
+    assert!(
+        read(tmp.path(), &missing)
+            .unwrap_err()
+            .contains("source.subtitles")
+    );
+
+    // Separate subtitles can also pair with a wall cover when there is no primary lyric.
+    let mut wall_only = example(tmp.path());
+    wall_only["source"]["subtitles"] = json!("notes.ttml");
+    wall_only["scene"] = json!({"cover":"wall"});
+    let wall_job = read(tmp.path(), &wall_only).unwrap();
+    let art_only = Assets {
+        art: Some(std::sync::Arc::new(crate::lyrics::TrackArtwork::new(
+            [1, 1],
+            vec![255; 4],
+        ))),
+        ..Default::default()
+    };
+    assert!(scene::ScenePath::compile(&wall_job, 48000, &art_only).is_ok());
+}
+
 pub(in crate::export) fn demo_program(events: Value) -> Program {
     let tmp = tempfile::tempdir().unwrap();
     let mut doc = example(tmp.path());
@@ -534,7 +612,28 @@ pub(in crate::export) fn demo_program(events: Value) -> Program {
     Program {
         camera: camera::CameraPath::compile(&job, 48000, 144_000, None).unwrap(),
         controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
-        scene: scene::ScenePath::compile(&job, 48000, &assets),
+        scene: scene::ScenePath::compile(&job, 48000, &assets).unwrap(),
+    }
+}
+
+pub(in crate::export) fn demo_dual_program(events: Value) -> Program {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("song.lrc"), "[00:00]Song lyric\n").unwrap();
+    fs::write(tmp.path().join("notes.lrc"), "[00:00]Commentary line\n").unwrap();
+    let mut doc = example(tmp.path());
+    doc["source"]["lyrics"] = json!("song.lrc");
+    doc["source"]["subtitles"] = json!("notes.lrc");
+    doc["scene"] = json!({"lyrics":"screen","subtitles":true,"cover":"off"});
+    doc["timeline"] = events;
+    let job = read(tmp.path(), &doc).unwrap();
+    let assets = crate::lyrics::Assets {
+        lyrics: crate::lyrics::LyricsDocument::parse(b"[00:00]Song lyric"),
+        ..Default::default()
+    };
+    Program {
+        camera: camera::CameraPath::compile(&job, 48000, 192_000, None).unwrap(),
+        controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
+        scene: scene::ScenePath::compile(&job, 48000, &assets).unwrap(),
     }
 }
 
