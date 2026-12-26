@@ -280,3 +280,23 @@ fn monitor(@builtin(global_invocation_id) id:vec3u) {
     }
     textureStore(shown,id.xy,vec4f(rel*display.scale,1.0));
 }
+
+fn srgb_encode(c:vec3f)->vec3f {
+    let x=clamp(c,vec3f(0),vec3f(1));
+    return select(1.055*pow(x,vec3f(1.0/2.4))-0.055,12.92*x,x<=vec3f(0.0031308));
+}
+
+@compute @workgroup_size(8,8)
+fn rgba8(@builtin(global_invocation_id) id:vec3u) {
+    let origin=id.xy*vec2u(4,2);
+    for(var y=origin.y;y<min(origin.y+2u,cfg.height);y++) {
+        for(var x=origin.x;x<min(origin.x+4u,cfg.width);x++) {
+            var lin=composite(vec2u(x,y));
+            if cfg.hdr!=0u {
+                lin=fit_headroom(reference_light(lin),1.0,max(meters.paper.z,1.0));
+            }
+            let rgb=vec3u(round(srgb_encode(lin)*255.0));
+            output[y*cfg.width+x]=rgb.r|(rgb.g<<8u)|(rgb.b<<16u)|(255u<<24u);
+        }
+    }
+}

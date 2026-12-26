@@ -518,5 +518,53 @@ fn run_with_cache(
     Ok(())
 }
 
+#[cfg(feature = "master-export")]
+pub fn snapshots(
+    job: &Request,
+    targets: &[(u64, PathBuf)],
+    stop: &Arc<AtomicBool>,
+) -> Result<Vec<PathBuf>, String> {
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let t = job.timeline;
+    if t.rate == 0 || t.fps == 0 || t.end <= t.start {
+        return Err("Choose a nonempty time range".into());
+    }
+    let mut renderer = Frames::new(job.gpu.clone(), &job.settings, FrameOutput::Rgba8)?;
+    let [width, height] = job.settings.size;
+    let mut written = Vec::with_capacity(targets.len());
+    let mut save = |bytes: &[u8]| -> Result<(), String> {
+        let (_, dest) = targets
+            .get(written.len())
+            .ok_or("Snapshot readback exceeded requested target count")?;
+        let img = image::RgbaImage::from_raw(width, height, bytes.to_vec())
+            .ok_or("Invalid RGBA8 snapshot buffer dimensions")?;
+        img.save(dest)
+            .map_err(|e| format!("Save {}: {e}", dest.display()))?;
+        written.push(dest.clone());
+        Ok(())
+    };
+    let mut next = 0usize;
+    offline::walk(job.input(), t, None, job.pictures(), stop, |event| {
+        if let Event::Picture(i, frame) = event {
+            while next < targets.len() && targets[next].0 == i {
+                renderer.send(&job.composition(i, frame), &mut save)?;
+                next += 1;
+            }
+        }
+        Ok(())
+    })?;
+    renderer.finish(&mut save)?;
+    if written.len() != targets.len() {
+        return Err(format!(
+            "Rendered {} of {} requested snapshots",
+            written.len(),
+            targets.len()
+        ));
+    }
+    Ok(written)
+}
+
 #[cfg(test)]
 mod tests;

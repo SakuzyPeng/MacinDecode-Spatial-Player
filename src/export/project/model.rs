@@ -64,11 +64,10 @@ pub(super) struct Output {
 #[schemars(transparent)]
 pub(super) struct Time(#[schemars(with = "String")] pub u64);
 
-impl<'de> Deserialize<'de> for Time {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(d)?;
-        let err = || de::Error::custom("expected MM:SS or MM:SS.sss in original song time");
-        let (m, rest) = text.split_once(':').ok_or_else(err)?;
+impl Time {
+    pub(super) fn parse(text: &str) -> Result<Self, &'static str> {
+        let err = "expected MM:SS or MM:SS.sss in original song time";
+        let (m, rest) = text.split_once(':').ok_or(err)?;
         let (s, f) = rest
             .split_once('.')
             .map_or((rest, None), |(s, f)| (s, Some(f)));
@@ -80,7 +79,7 @@ impl<'de> Deserialize<'de> for Time {
             || s.as_bytes()[0] > b'5'
             || f.is_some_and(|x| !(1..=3).contains(&x.len()) || !digits(x))
         {
-            return Err(err());
+            return Err(err);
         }
         let ms = f
             .unwrap_or("")
@@ -89,10 +88,17 @@ impl<'de> Deserialize<'de> for Time {
             .take(3)
             .fold(0, |v, c| v * 10 + u64::from(c - b'0'));
         Ok(Self(
-            m.parse::<u64>().map_err(|_| err())? * 60_000
-                + s.parse::<u64>().map_err(|_| err())? * 1000
+            m.parse::<u64>().map_err(|_| err)? * 60_000
+                + s.parse::<u64>().map_err(|_| err)? * 1000
                 + ms,
         ))
+    }
+}
+
+impl<'de> Deserialize<'de> for Time {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        Self::parse(&text).map_err(de::Error::custom)
     }
 }
 

@@ -988,3 +988,55 @@ fn binaural_splices_validate_settings_and_project_warnings_catch_common_pitfalls
     };
     assert!(warnings(&resolved, &program, 48_000, 4 * 48_000).is_empty());
 }
+
+#[test]
+fn snapshot_cli_parses_timestamps_and_renders_png_frames_without_encoder() {
+    use std::ffi::OsString;
+    let parsed = parse_snapshot_args(&[
+        OsString::from("proj.json"),
+        OsString::from("--at"),
+        OsString::from("00:00.500, 00:01"),
+        OsString::from("--out-dir"),
+        OsString::from("snaps"),
+    ])
+    .unwrap();
+    assert_eq!(parsed.times, vec![model::Time(500), model::Time(1000)]);
+
+    let out_dir = tempfile::tempdir().unwrap();
+    let (targets, timeline) =
+        snapshot_targets(&parsed.times, 48_000, 30, 96_000, out_dir.path()).unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].0, 15);
+    assert_eq!(targets[1].0, 30);
+    assert!(timeline.end <= 48_001);
+
+    let Ok(gpu) = super::super::Gpu::headless() else {
+        return;
+    };
+    let request = super::super::Request {
+        source: crate::decoder::PlaybackSource::Demo.into(),
+        timeline,
+        full_length: None,
+        stage: super::super::Stage::default(),
+        settings: crate::export::config::Config {
+            size: [320, 180],
+            fps: 30,
+            samples: 4,
+            hdr: true,
+            ..Default::default()
+        },
+        audio: crate::backend::OutputSettings::default(),
+        output: out_dir.path().join("unused.mp4"),
+        replace: false,
+        gpu,
+    };
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let written = super::super::snapshots(&request, &targets, &stop).unwrap();
+    assert_eq!(written.len(), 2);
+    for path in written {
+        let img = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (320, 180));
+        // Confirm real rendered paper/scene pixels rather than an empty black buffer.
+        assert!(img.pixels().any(|p| p[0] > 180 && p[1] > 180 && p[2] > 180));
+    }
+}

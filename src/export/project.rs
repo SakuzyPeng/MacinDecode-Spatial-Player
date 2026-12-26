@@ -106,6 +106,7 @@ fn resolve_paths(
     root: &Path,
     source: &mut Source,
     output: &mut Output,
+    allow_existing_output: bool,
 ) -> Result<SourceKind, String> {
     source.path = settings::input(root, &source.path, "source.path")?;
     for (name, path) in [
@@ -135,22 +136,24 @@ fn resolve_paths(
         }
     });
     output.path = settings::path(root, &output.path, "output.path")?;
-    if output.path.try_exists().map_err(|e| e.to_string())? {
-        return Err(format!(
-            "output.path: file already exists: {}",
-            output.path.display()
-        ));
-    }
-    if let Some(parent) = output
-        .path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        && !parent.is_dir()
-    {
-        return Err(format!(
-            "output.path: directory does not exist: {}",
-            parent.display()
-        ));
+    if !allow_existing_output {
+        if output.path.try_exists().map_err(|e| e.to_string())? {
+            return Err(format!(
+                "output.path: file already exists: {}",
+                output.path.display()
+            ));
+        }
+        if let Some(parent) = output
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            && !parent.is_dir()
+        {
+            return Err(format!(
+                "output.path: directory does not exist: {}",
+                parent.display()
+            ));
+        }
     }
     if let Some(end) = output.end
         && output.start.unwrap_or(model::Time(0)) >= end
@@ -161,6 +164,10 @@ fn resolve_paths(
 }
 
 fn resolve(file: &Path) -> Result<Resolved, String> {
+    resolve_for(file, false)
+}
+
+fn resolve_for(file: &Path, allow_existing_output: bool) -> Result<Resolved, String> {
     let Project {
         inherit,
         mut source,
@@ -179,7 +186,7 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
     } else {
         preferences::AppPreferences::default()
     };
-    let kind = resolve_paths(root, &mut source, &mut output)?;
+    let kind = resolve_paths(root, &mut source, &mut output, allow_existing_output)?;
     let clip = output.start.is_some() || output.end.is_some();
     let mut config = prefs.video_export;
     let mut sound = prefs.output;
@@ -289,11 +296,176 @@ fn warnings(job: &Resolved, program: &Program, rate: u32, frames: u64) -> Vec<St
     out
 }
 
-const USAGE: &str =
-    "Usage: --export-project PROJECT.json | --check-project PROJECT.json | --project-schema";
+const USAGE: &str = "Usage: --export-project PROJECT.json | --check-project PROJECT.json | --snapshot-project PROJECT.json [--at MM:SS[,...]] --out-dir DIR | --project-schema";
+
+struct SnapshotArgs {
+    project: std::path::PathBuf,
+    out_dir: std::path::PathBuf,
+    times: Vec<model::Time>,
+}
+
+fn parse_snapshot_args(args: &[std::ffi::OsString]) -> Result<SnapshotArgs, String> {
+    let Some(project) = args.first() else {
+        return Err(USAGE.into());
+    };
+    let mut out_dir = None;
+    let mut times = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].to_str() {
+            Some("--out-dir") => {
+                let value = args
+                    .get(i + 1)
+                    .ok_or("--out-dir requires a directory path")?;
+                out_dir = Some(std::path::PathBuf::from(value));
+                i += 2;
+            }
+            Some("--at") => {
+                let value = args
+                    .get(i + 1)
+                    .and_then(|v| v.to_str())
+                    .ok_or("--at requires one or more MM:SS[.sss] timestamps")?;
+                for token in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    times.push(
+                        model::Time::parse(token)
+                            .map_err(|e| format!("--at ({token}): {e}"))?,
+                    );
+                }
+                i += 2;
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let out_dir = out_dir.ok_or("--snapshot-project requires --out-dir DIR")?;
+    Ok(SnapshotArgs {
+        project: std::path::PathBuf::from(project),
+        out_dir,
+        times,
+    })
+}
+
+fn snapshot_targets(
+    times: &[model::Time],
+    rate: u32,
+    fps: u32,
+    source_frames: u64,
+    out_dir: &Path,
+) -> Result<(Vec<(u64, std::path::PathBuf)>, crate::backend::offline::Timeline), String> {
+    if times.is_empty() {
+        return Err("snapshot: no timestamps to render".into());
+    }
+    let mut entries = Vec::with_capacity(times.len());
+    for (idx, &t) in times.iter().enumerate() {
+        let sample = t.sample(rate);
+        if sample >= source_frames {
+            return Err(format!(
+                "--at[{}]: timestamp {} ms exceeds source length ({} samples @ {} Hz)",
+                idx, t.0, source_frames, rate
+            ));
+        }
+        let mut frame = u64::try_from(
+            (u128::from(sample) * u128::from(fps) + u128::from(rate / 2)) / u128::from(rate),
+        )
+        .map_err(|_| "snapshot frame index overflow".to_owned())?;
+        let base_tl = crate::backend::offline::Timeline {
+            start: 0,
+            end: source_frames,
+            rate,
+            fps,
+        };
+        while frame > 0 && base_tl.sample(frame) >= source_frames {
+            frame -= 1;
+        }
+        let total_secs = t.0 / 1000;
+        let mins = total_secs / 60;
+        let secs = total_secs % 60;
+        let ms = t.0 % 1000;
+        let name = format!("snapshot_{idx:02}_{mins:02}m{secs:02}s{ms:03}.png");
+        entries.push((frame, out_dir.join(name)));
+    }
+    entries.sort_by_key(|(frame, _)| *frame);
+    let max_frame = entries.last().map_or(0, |(f, _)| *f);
+    let probe_tl = crate::backend::offline::Timeline {
+        start: 0,
+        end: source_frames,
+        rate,
+        fps,
+    };
+    let end = probe_tl.sample(max_frame).saturating_add(1).min(source_frames);
+    let timeline = crate::backend::offline::Timeline {
+        start: 0,
+        end,
+        rate,
+        fps,
+    };
+    Ok((entries, timeline))
+}
+
+fn run_snapshots(args: &[std::ffi::OsString]) -> Result<(), String> {
+    let parsed = parse_snapshot_args(args)?;
+    let job = resolve_for(&parsed.project, true)?;
+    let prepared = input::prepare(&job)?;
+    if let Some(program) = &prepared.stage.program {
+        for warning in warnings(
+            &job,
+            program,
+            prepared.timeline.rate,
+            prepared.source_frames,
+        ) {
+            eprintln!("Warning: {warning}");
+        }
+    }
+    let times = if parsed.times.is_empty() {
+        let mut defaults = vec![model::Time(0)];
+        for cue in &job.cues {
+            if defaults.last() != Some(&cue.at) {
+                defaults.push(cue.at);
+            }
+        }
+        defaults
+    } else {
+        parsed.times
+    };
+    fs::create_dir_all(&parsed.out_dir)
+        .map_err(|e| format!("--out-dir ({}): {e}", parsed.out_dir.display()))?;
+    let (targets, timeline) = snapshot_targets(
+        &times,
+        prepared.timeline.rate,
+        job.video.fps,
+        prepared.source_frames,
+        &parsed.out_dir,
+    )?;
+    let gpu = super::Gpu::headless()?;
+    if !gpu.supports(job.video.samples) {
+        return Err(format!(
+            "video.samples: GPU does not support {}x MSAA",
+            job.video.samples
+        ));
+    }
+    let request = super::Request {
+        source: prepared.source,
+        stage: prepared.stage,
+        timeline,
+        full_length: None,
+        settings: job.video,
+        audio: job.audio,
+        output: job.output.path,
+        replace: false,
+        gpu,
+    };
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let written = super::snapshots(&request, &targets, &stop)?;
+    for path in written {
+        println!("{}", path.display());
+    }
+    Ok(())
+}
 
 pub fn command() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().and_then(|s| s.to_str()) == Some("--snapshot-project") {
+        return run_snapshots(&args[1..]);
+    }
     match args.as_slice() {
         [key] if key == "--project-schema" => {
             println!(

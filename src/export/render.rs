@@ -329,6 +329,8 @@ pub struct Frames {
 pub(super) enum FrameOutput {
     Pixels(macindecode_video_export::PixelFormat),
     ShotStatistics,
+    #[cfg(feature = "master-export")]
+    Rgba8,
 }
 
 impl FrameOutput {
@@ -345,6 +347,8 @@ impl FrameOutput {
                 0,
                 24 * u64::from(width.div_ceil(32)) * u64::from(height.div_ceil(16)),
             ),
+            #[cfg(feature = "master-export")]
+            Self::Rgba8 => ("rgba8", 0, area * 4),
         }
     }
 }
