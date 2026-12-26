@@ -2,6 +2,7 @@
 //! its aim is the renderer's acoustic screen reference.
 use super::{
     camera::Camera,
+    listener::Eye,
     mesh::{MeshBuilder, Rgb, ViewContext},
     params,
     scene::{PANNER_BOX, standing_in},
@@ -35,7 +36,6 @@ pub struct Board {
     /// that have to fade.
     reading: Option<([Pos2; 4], f32)>,
     viewport: Rect,
-    fade_strength: f32,
     pub(super) opacity: f32,
     strength: f32,
 }
@@ -57,6 +57,16 @@ fn niche_bounds(lo: [f32; 3], hi: [f32; 3], album: bool, full: f32) -> (f32, f32
     (f32::midpoint(lo[0], hi[0]), width, bottom, top)
 }
 
+/// Restore both the cube and its plate at grazing angles. The listener
+/// can also turn until the nearest edge is level with the eye.
+fn display_visibility(eye: Option<&Eye>, facing: f32, centre: f32, width: f32, z: f32) -> f32 {
+    let ahead = eye.map_or(1., |eye| {
+        let nearest = [-1., 1.].map(|side| eye.depth([centre + side * width * 0.5, 0., z]));
+        ease(nearest[0].min(nearest[1]) / 0.25)
+    });
+    ease(facing / 0.12) * ahead
+}
+
 /// Derive a framing camera without changing the user's camera. One matrix
 /// drives objects, label positions, texture corners and pointer hit testing.
 pub fn place(
@@ -71,6 +81,7 @@ pub fn place(
     };
     let p = layer.pose;
     layer.wall_opacity = 1.;
+    layer.fade_strength = 1.;
     if layer.album_plane.take().is_some() {
         layer.cover = None;
     }
@@ -103,6 +114,7 @@ pub fn place(
     }
     if facing < -0.0001 {
         layer.visible = album || strength < 1.;
+        layer.fade_strength = 0.;
         return (camera, None);
     }
     let rim = (thickness * 0.35)
@@ -138,17 +150,11 @@ pub fn place(
         layer.arrange(page);
     }
     let canvas = rect(0., 0., layer.aspect, 1.);
-    let reading = if album && layer.album_plane.is_none() {
-        None
+    layer.fade_strength = if album && layer.album_plane.is_none() {
+        0.
     } else {
-        layer.protected_quad(canvas)
+        strength * layer.wall_opacity * display_visibility(eye.as_ref(), facing, centre, width, z)
     };
-    // The listener can turn until the text is beside them. Let go of it before
-    // its near edge is level with the eye and has no place in the picture.
-    let ahead = eye.map_or(1., |eye| {
-        let nearest = [-1., 1.].map(|side| eye.depth([centre + side * width * 0.5, 0., z]));
-        ease(nearest[0].min(nearest[1]) / 0.25)
-    });
     let board = Board {
         centre,
         bottom,
@@ -164,11 +170,8 @@ pub fn place(
             bottom,
             top,
         }),
-        reading,
+        reading: layer.protected_quad(canvas),
         viewport: layer.scene_rect(canvas),
-        // Restore opacity before the front wall is cut away, including in
-        // perspective where the glass can still project to a visible sliver.
-        fade_strength: strength * ease(facing / 0.12) * layer.wall_opacity * ahead,
         opacity: layer.wall_opacity,
         strength,
     };
@@ -308,7 +311,7 @@ impl Board {
         // Opposing edges converge as the display turns edge-on.
         let vertical = (inside(0) + inside(2) - 1.).max(0.);
         let horizontal = (inside(1) + inside(3) - 1.).max(0.);
-        (207. * self.fade_strength * amount * vertical * horizontal).round() as u8
+        (207. * amount * vertical * horizontal).round() as u8
     }
 }
 
@@ -362,8 +365,12 @@ mod tests {
             if outside {
                 assert!(board.is_none());
             } else {
-                assert!((board.unwrap().opacity - opacity).abs() < 1e-6);
+                let board = board.unwrap();
+                assert!((board.opacity - opacity).abs() < 1e-6);
                 assert!((frame.wall_opacity - opacity).abs() < 1e-6);
+                let (_, amount) = frame.protected(rect(0., 0., 1700., 1000.)).unwrap();
+                assert!((amount - opacity).abs() < 1e-6);
+                assert!((board.reading.unwrap().1 - amount).abs() < 1e-6);
             }
             let expected = if outside || mode == Mode::Subtitles {
                 1.
@@ -372,6 +379,17 @@ mod tests {
             };
             assert!((frame.display_alpha() - expected).abs() < 1e-6);
         }
+        // At a grazing angle the projected rectangle can still hide an
+        // entire plate, even though the display has almost disappeared.
+        let style = Style {
+            mode: Mode::Screen,
+            ..Default::default()
+        };
+        let mut frame = Frame::new(song(true), style, Pose::of(style), 1000, 0, 16. / 9.);
+        let (_, board) = place(camera.with_angles(87., 0.), room, Some(&mut frame), 0);
+        let (area, amount) = frame.protected(rect(0., 0., 1920., 1080.)).unwrap();
+        assert!(area.width() > 25. && amount > 0. && amount < 0.05);
+        assert!((board.unwrap().reading.unwrap().1 - amount).abs() < 1e-6);
     }
 
     #[test]
@@ -438,6 +456,7 @@ mod tests {
         for (mode, reading) in [(Mode::Screen, 0.25), (Mode::Wall, 0.09)] {
             let style = Style {
                 mode,
+                delay: 0,
                 ..Style::default()
             };
             let camera = Camera::default().with_angles(0., 0.);
@@ -475,6 +494,50 @@ mod tests {
             // Plain text has no clock and is there to be read all the time.
             let chosen = fade(&plain, reading, 0);
             assert!(chosen > 100 && chosen == fade(&plain, reading, 60_000));
+        }
+    }
+
+    #[test]
+    fn the_screen_stays_clear_until_the_delayed_translation_leaves() {
+        use crate::lyrics::Translation;
+        let data = std::sync::Arc::new(Assets {
+            // A short untranslated cue finishes before the translation of "one".
+            lyrics: LyricsDocument::parse(
+                b"[00:01]one\n[00:01]eins\n[00:03]two[00:03.100]\n[00:08]three",
+            ),
+            ..Default::default()
+        });
+        let camera = Camera::default().with_angles(0., 0.);
+        for (mode, translation, delay, end) in [
+            (Mode::Screen, Translation::All, 180, 3_180),
+            (Mode::Screen, Translation::Current, 600, 3_600),
+            (Mode::Screen, Translation::All, 600, 3_600),
+            (Mode::Screen, Translation::None, 600, 3_100),
+            (Mode::Screen, Translation::Only, 600, 3_100),
+            (Mode::Wall, Translation::All, 600, 3_100),
+        ] {
+            let style = Style {
+                mode,
+                delay,
+                translation,
+                ..Default::default()
+            };
+            let sample = |ms| {
+                let mut frame = Frame::new(data.clone(), style, Pose::of(style), ms, 0, 1.7);
+                let (view, board) = place(camera, None, Some(&mut frame), 0);
+                if end > 3_100 && (3_100..end).contains(&ms) {
+                    assert!(frame.rows.iter().any(|r| r.active && r.translated));
+                }
+                let y = if mode == Mode::Wall { 0.09 } else { 0.25 };
+                board.unwrap().object_fade(&view, [0.5, y, 0.])
+            };
+            let whole = sample(2_500);
+            assert!(whole > 180);
+            for ms in (3_100..=end).step_by(10) {
+                assert_eq!(sample(ms), whole, "{mode:?} {translation:?} {ms}");
+            }
+            assert!(sample(end + 225).abs_diff(whole / 2) < 3);
+            assert_eq!(sample(end + 450), 0);
         }
     }
 

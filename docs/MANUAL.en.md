@@ -605,7 +605,8 @@ respectively. Moving the camera keeps the layout fixed. The embedded screen cuts
 the front wall. Choose **BACK** to look over the listener's shoulder. **Fade objects over lyrics**
 gradually fades cubes, numbers, channel lettering and level nameplates as they cover the place of the
 current line or the album details. They stay faded from line to line and through a pause of less than three
-seconds. In a longer one they come back, and they make way again just before the next line. They also return as
+seconds. On **Screen** the pause begins once both the original and any delayed translation have ended.
+In a longer pause they come back, and they make way again just before the next line. They also return as
 they move clear or the display turns edge-on. The switch is unavailable while **Hide objects** is on.
 The floating display faces the viewer above the objects
 through pans, zooms and orbits. It holds the previous line at lower brightness during rests
@@ -662,7 +663,8 @@ playback. The player reads the system reduced-motion preference at startup.
 On **Wall** and **Page** a new line lights up at once. The line before it gives up its highlight and arrow
 while the list scrolls, and lines fade as they reach the top or bottom edge. When **Translation** shows the
 current line only, the translation dims but stays through a rest. It fades out as the next line starts, and the
-new translation then fades in. Exported video does the same.
+new translation then fades in. An empty timestamp marks a rest without taking up a row.
+If you seek into a rest or start an export there, the previous line has no highlight or current-line translation.
 
 ## Visual settings
 

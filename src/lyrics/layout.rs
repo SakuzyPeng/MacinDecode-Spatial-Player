@@ -212,6 +212,8 @@ pub struct Frame {
     pub album_plane: Option<Plane>,
     /// Opacity of the modelled room's front wall at this camera angle.
     pub wall_opacity: f32,
+    /// How strongly to fade objects and nameplates over this projection.
+    pub fade_strength: f32,
     pub badge: Option<Rect>,
     pub visible: bool,
     pub lights: [f32; 3],
@@ -387,6 +389,7 @@ impl Frame {
             cover: None,
             album_plane: None,
             wall_opacity: 1.,
+            fade_strength: 1.,
             badge: None,
             visible: true,
             lights: [1.; 3],
@@ -531,6 +534,7 @@ impl Frame {
     /// object's fade and the bounding box reserved by the nameplates.
     pub fn protected_quad(&self, stage: Rect) -> Option<([Pos2; 4], f32)> {
         if !self.visible
+            || self.fade_strength <= 0.
             || (!self.style.fade && (self.pose.physical > 0. || self.album_plane.is_some()))
         {
             return None;
@@ -549,7 +553,7 @@ impl Frame {
         }
         let quad =
             seen.map(|[x, y, _, w]| stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5);
-        Some((quad, amount))
+        Some((quad, amount * self.fade_strength))
     }
     pub(super) fn compact_album(&self) -> bool {
         // The style already names the destination. Keep the compact cover
@@ -716,23 +720,45 @@ impl Frame {
         } else {
             setting.row(false, 0., 0.)
         };
-        self.line_place = Some((place, self.kept_clear(doc)));
+        let delay = if paired && self.pose.full <= 0. {
+            i64::from(self.style.delay.min(600))
+        } else {
+            0
+        };
+        self.line_place = Some((place, self.kept_clear(doc, delay)));
         if self.pose.full > 0. {
             self.rows = self.list(doc, cursor, active, paired, setting);
         } else {
-            self.double_lines(active, paired, setting);
+            self.double_lines(active, paired, setting, delay);
         }
     }
 
     /// How far objects have to make way for the current line: altogether while
     /// one is sung and through a short rest. In a longer one they come back,
     /// and are out of the way again when the next line begins.
-    fn kept_clear(&self, doc: &LyricsDocument) -> f32 {
+    fn kept_clear(&self, doc: &LyricsDocument, delay: i64) -> f32 {
         if !doc.timed || doc.at(self.ms).is_some() {
             return 1.;
         }
         let (begun, coming) = doc.nonempty.split_at(doc.started(self.ms));
-        let over = begun.last().and_then(|&i| doc.lines[i].end);
+        let mut over = begun.last().and_then(|&i| doc.lines[i].end);
+        // A delayed translation can outlast even a short untranslated
+        // line that followed it. Only inspect cues within the delay.
+        if delay > 0
+            && let Some(end) = over
+        {
+            for &i in begun.iter().rev() {
+                let line = &doc.lines[i];
+                let Some(stop) = line.end else { break };
+                if stop + delay <= end {
+                    break;
+                }
+                if !line.translation.is_empty() {
+                    over = Some(stop + delay);
+                    break;
+                }
+            }
+        }
         let next = coming.first().map(|&i| doc.lines[i].start);
         if let (Some(over), Some(next)) = (over, next)
             && next.saturating_sub(over) < REST
@@ -824,7 +850,7 @@ impl Frame {
         rows
     }
 
-    fn double_lines(&mut self, active: Option<usize>, paired: bool, setting: Setting) {
+    fn double_lines(&mut self, active: Option<usize>, paired: bool, setting: Setting, delay: i64) {
         let Some(doc) = &self.assets.lyrics else {
             return;
         };
@@ -835,7 +861,7 @@ impl Frame {
         };
         let has_translation = |i: usize| !doc.lines[i].translation.is_empty();
         let main = cue(self.ms, active);
-        let delayed_ms = self.ms.saturating_sub(i64::from(self.style.delay.min(600)));
+        let delayed_ms = self.ms.saturating_sub(delay);
         let delayed = if paired && doc.timed {
             doc.at(delayed_ms)
         } else {
