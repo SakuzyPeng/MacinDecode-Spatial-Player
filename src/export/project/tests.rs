@@ -39,6 +39,65 @@ fn schema_matches_the_parser() {
 }
 
 #[test]
+fn shipped_examples_use_valid_cues_and_the_documented_clocks() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/examples");
+    for name in ["Dead.json", "dual.json", "media-clip.json"] {
+        let project = parse_file(&docs.join(name)).unwrap();
+        validate::timeline(&project.timeline).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut doc: Value = serde_json::from_slice(&fs::read(docs.join(name)).unwrap()).unwrap();
+        // Only the JOC example includes its media. Use placeholders to
+        // check the two templates without requiring a particular album.
+        if name == "dual.json" {
+            continue;
+        }
+        for file in [&project.source.path]
+            .into_iter()
+            .chain(project.source.companion.as_ref())
+        {
+            fs::write(root.join(file), b"placeholder").unwrap();
+        }
+        let job = read(root, &doc).unwrap();
+        let camera = camera::CameraPath::compile(&job, 48000, 48000 * 90, None).unwrap();
+        let controls = timeline::Controls::compile(&job.video, 48000, &job.cues);
+        let mid = if name == "Dead.json" {
+            assert_eq!(job.video.audio_mode, AudioMode::Dual);
+            let az = |sec: u64| camera.value(sec * 48_000).azimuth_degrees();
+            assert!((az(0) - az(44)).abs() < 0.001);
+            assert!((az(11) - 83.55).abs() < 0.001);
+            45
+        } else {
+            assert_eq!(job.output.start.unwrap().0, 11_000);
+            11
+        };
+        assert!((camera.value(mid * 48_000).entered() - 0.5).abs() < 1e-5);
+        assert!((controls.facing(mid * 48_000)[0] - 30.).abs() < 1e-5);
+        doc["source"]["lyrics"] = json!("pending.lrc");
+        assert!(read(root, &doc).unwrap_err().contains("source.lyrics"));
+    }
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn bundled_dual_track_example_opens_without_any_local_settings_or_artwork() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/examples");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc: Value =
+        serde_json::from_slice(&fs::read(docs.join("dual.json")).unwrap()).unwrap();
+    for key in ["path", "lyrics"] {
+        doc["source"][key] = json!(docs.join(doc["source"][key].as_str().unwrap()));
+    }
+    let job = read(tmp.path(), &doc).unwrap();
+    let input = input::prepare(&job).unwrap();
+    assert!(input.stage.has_lyrics());
+    assert_eq!(input.full_length, Some(147_456));
+    assert_eq!(input.timeline.frame_count(), 185);
+    assert_eq!(job.video.audio_mode, AudioMode::Dual);
+    assert_eq!(job.video.default_audio, config::AudioTrack::Binaural);
+}
+
+#[test]
 fn explicit_inheritance_is_read_only_and_project_values_win() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

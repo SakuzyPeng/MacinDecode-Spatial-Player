@@ -76,6 +76,8 @@ APAC 支持单声道、立体声、5.1、7.1、7.1.4、9.1.6、22.2，以及按�
 
 每个选项的说明见[用户手册](docs/MANUAL.md#导出对象视图)。
 
+实验构建启用 `master-export` 后，可在命令行用 `--export-project` 读取 [JSON 工程](docs/EXPORT_PROJECT.md)。按原曲时间安排镜头、房间、坐姿、封面和评论，也能单独控制听者头部和双耳跟随强度。提供 [JSON Schema](docs/export-project.schema.json) 和[可直接运行的短例](docs/examples/dual.json)。
+
 ## 获取应用
 
 请到 [GitHub Releases](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases) 查看可下载的版本和使用说明。

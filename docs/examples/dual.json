@@ -1,0 +1,40 @@
+{
+  "$schema": "../export-project.schema.json",
+  "version": 1,
+  "source": {
+    "path": "../../tests/fixtures/openjoc/seek-history.ec3",
+    "lyrics": "cues.lrc",
+    "title": "JOC · 3.072 s"
+  },
+  "output": { "path": "dual.mp4" },
+  "video": { "fps": 60, "hdr": true, "peak": 400, "quality": "standard" },
+  "audio": {
+    "mode": "dual", "first": "original", "default": "binaural",
+    "renderer": "room", "codec": "flac", "normalize": true
+  },
+  "scene": {
+    "room": false, "posture": "standing", "cover": "off",
+    "lyrics": "subtitles", "labels": true, "meters": false,
+    "hud": false, "trails": false, "plan": false
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "camera": { "view": "back", "elevation": 22, "motion": "static" },
+      "head": { "yaw": 60 }
+    },
+    { "at": "00:00.100", "scene": { "room": true, "posture": "auto", "duration": 1 } },
+    {
+      "at": "00:00.500",
+      "camera": { "view": "listener", "yaw": -35, "duration": 1 },
+      "binaural": { "follow": 1, "duration": 1, "easing": "linear" }
+    },
+    { "at": "00:01.300", "scene": { "lyrics": "page", "duration": 0.4 } },
+    {
+      "at": "00:01.900",
+      "camera": { "view": "iso", "duration": 0.5 },
+      "scene": { "lyrics": "subtitles", "duration": 0.4 },
+      "head": { "yaw": 0, "duration": 0.5 }
+    }
+  ]
+}

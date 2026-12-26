@@ -1,0 +1,114 @@
+{
+  "$schema": "../export-project.schema.json",
+  "version": 1,
+  "source": {
+    "kind": "adm",
+    "path": "master.adm.wav",
+    "companion": "Dead_v5_DEE71_1664K.m4a",
+    "title": "Dead (Atmos Remix v5)",
+    "artist": "Sakuzyo"
+  },
+  "output": { "path": "Dead-v5-objects.mp4" },
+  "video": {
+    "size": [1920, 1080],
+    "fps": 60,
+    "samples": 4,
+    "hdr": true,
+    "peak": 400,
+    "quality": "standard",
+    "levels": {
+      "lyrics": 203, "artwork": 203, "stage": 203, "panel": 203,
+      "linked": false, "sung": 112, "objects": 80, "trails": 150,
+      "tips": 319, "rolloff": "luminance"
+    }
+  },
+  "audio": {
+    "mode": "dual",
+    "first": "original",
+    "default": "binaural",
+    "codec": "flac",
+    "renderer": "room",
+    "room": { "input": "direct", "quality": "light" },
+    "normalize": false,
+    "headphones": false
+  },
+  "scene": {
+    "palette": "amber",
+    "projection": "perspective",
+    "auto_fit": true,
+    "room": true,
+    "posture": "auto",
+    "cover": "wall",
+    "lyrics": "subtitles",
+    "effect": "type",
+    "pixel": true,
+    "dark_screen": true,
+    "labels": true,
+    "trails": false,
+    "meters": false,
+    "db": false,
+    "plan": false,
+    "hud": false,
+    "readout": "fast",
+    "fade_for_lyrics": false,
+    "hide_objects": false
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "camera": {
+        "view": "back", "azimuth": 353.55, "elevation": 26,
+        "height": 1.65956, "target": [0, 0, 0],
+        "motion": "orbit", "period": 44, "orbit_pitch": 8, "clockwise": true
+      },
+      "head": { "yaw": 0, "pitch": 0, "roll": 0 },
+      "binaural": { "follow": 0 }
+    },
+    {
+      "at": "00:41.500",
+      "head": { "yaw": 60, "duration": 2, "easing": "sine" }
+    },
+    {
+      "at": "00:44",
+      "camera": { "view": "listener", "yaw": -35, "pitch": 0, "fov": 94, "duration": 2, "easing": "smootherstep" },
+      "binaural": { "follow": 1, "duration": 2, "easing": "linear" }
+    },
+    {
+      "at": "00:46.500",
+      "camera": { "yaw": 18, "pitch": 8, "roll": -4, "fov": 80, "duration": 2.4 },
+      "head": { "yaw": 15, "pitch": 6, "roll": 4, "duration": 2.2 }
+    },
+    {
+      "at": "00:49",
+      "camera": { "view": "iso", "duration": 2 },
+      "head": { "yaw": 0, "pitch": 0, "roll": 0, "duration": 1.5 },
+      "binaural": { "follow": 0, "duration": 1.5 }
+    },
+    {
+      "at": "00:51",
+      "scene": { "room": false, "cover": "badge", "duration": 1.6 }
+    },
+    {
+      "at": "00:53",
+      "camera": { "view": "back", "elevation": 21, "duration": 2 },
+      "scene": { "room": true, "posture": "standing", "cover": "wall", "duration": 1.6 }
+    },
+    {
+      "at": "00:55",
+      "scene": { "posture": "auto", "duration": 0.9 }
+    },
+    {
+      "at": "00:56",
+      "scene": { "lyrics": "wall", "cover": "layout", "duration": 0.8 }
+    },
+    {
+      "at": "00:58",
+      "scene": { "lyrics": "page", "duration": 0.9 }
+    },
+    {
+      "at": "01:01",
+      "scene": { "lyrics": "subtitles", "cover": "wall", "duration": 1 },
+      "camera": { "view": "back", "motion": "orbit", "period": 44, "orbit_pitch": 8, "elevation": 26, "clockwise": true, "duration": 1.2 }
+    }
+  ]
+}

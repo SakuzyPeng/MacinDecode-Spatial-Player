@@ -96,6 +96,8 @@ The default is MP4 in SDR. Select HDR to adjust highlight brightness under **Pea
 
 Every option is described in the [user manual](docs/MANUAL.en.md#exporting-the-object-view).
 
+Experimental builds with `master-export` also accept [JSON projects](docs/EXPORT_PROJECT.md) via `--export-project`. Schedule shots, room and posture changes, artwork and captions on the source timeline. Animate the listener's head and binaural tracking independently. See the [JSON Schema](docs/export-project.schema.json) and [runnable short example](docs/examples/dual.json).
+
 ## Getting the app
 
 Check [GitHub Releases](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases) for downloadable

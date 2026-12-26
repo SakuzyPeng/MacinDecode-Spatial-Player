@@ -1,0 +1,33 @@
+{
+  "$schema": "../export-project.schema.json",
+  "version": 1,
+  "source": { "path": "song.m4a" },
+  "output": { "path": "cut.mp4", "start": "00:11", "end": "00:19" },
+  "video": { "fps": 30 },
+  "audio": { "mode": "binaural", "renderer": "room" },
+  "scene": {
+    "room": true, "posture": "auto", "meters": false,
+    "trails": false, "hud": false, "plan": false
+  },
+  "timeline": [
+    {
+      "at": "00:00",
+      "camera": { "view": "back", "elevation": 20, "motion": "static" },
+      "head": { "yaw": 60 }
+    },
+    {
+      "at": "00:10",
+      "camera": { "view": "listener", "yaw": -35, "duration": 2, "easing": "linear" },
+      "binaural": { "follow": 1, "duration": 2, "easing": "linear" }
+    },
+    {
+      "at": "00:13",
+      "camera": { "view": "iso", "duration": 2.5 },
+      "head": { "yaw": 0, "duration": 1.5 }
+    },
+    {
+      "at": "00:16",
+      "camera": { "motion": "pan", "azimuth": 0, "elevation": 55, "duration": 5 }
+    }
+  ]
+}
