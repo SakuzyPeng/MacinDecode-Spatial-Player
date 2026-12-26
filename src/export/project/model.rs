@@ -50,7 +50,7 @@ pub(super) struct Source {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Output {
-    /// A new .mp4 (HEVC) or .mov (ProRes) file.
+    /// A new .mp4 (HEVC) or .mov (`ProRes`) file.
     pub path: PathBuf,
     pub start: Option<Time>,
     pub end: Option<Time>,
@@ -100,7 +100,7 @@ pub(super) struct Video {
     pub size: Option<[u32; 2]>,
     pub fps: Option<u32>,
     pub samples: Option<u32>,
-    /// HEVC uses Dolby Vision 8.4. ProRes uses HLG.
+    /// HEVC uses Dolby Vision 8.4. `ProRes` uses HLG.
     pub hdr: Option<bool>,
     /// HDR peak in nits.
     pub peak: Option<u32>,

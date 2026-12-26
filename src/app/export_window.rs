@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     backend::{OutputSettings, SpatialBackendKind, offline::Timeline},
-    decoder::{DecodePhase, DecoderController, PlaybackSource},
+    decoder::PlaybackSource,
     export::{
         self,
         composition::{Composition, Stage, timecode},
@@ -204,7 +204,9 @@ impl PlayerApp {
         let probe = if total == 0 {
             let source = source.clone();
             let cancel = stop.clone();
-            Some(thread::spawn(move || source_duration(&source, &cancel)))
+            Some(thread::spawn(move || {
+                crate::backend::offline::probe(&source, &cancel).map(|(_, duration)| duration)
+            }))
         } else {
             None
         };
@@ -272,37 +274,6 @@ impl PlayerApp {
         );
         if !open {
             self.export_window = None;
-        }
-    }
-}
-
-fn source_duration(source: &PlaybackSource, stop: &AtomicBool) -> Result<u64, String> {
-    let mut d = DecoderController::new();
-    d.ensure_open_source(source);
-    let reader = d.scene_reader();
-    let mut last = 0;
-    loop {
-        crate::backend::offline::check_cancel(stop)?;
-        d.poll();
-        if let Some(n) = d
-            .snapshot()
-            .metrics()
-            .and_then(crate::decoder::DecodeMetrics::duration_frames)
-        {
-            return Ok(n);
-        }
-        if matches!(
-            d.snapshot().phase(),
-            DecodePhase::Failed | DecodePhase::Unavailable
-        ) {
-            return Err(d.snapshot().detail().unwrap_or("Cannot open source").into());
-        }
-        if let Some(b) = reader.try_pop() {
-            last = last.max((b.start_frame() + i64::from(b.duration_frames())).max(0) as u64);
-        } else if reader.is_end_of_stream() {
-            return Ok(last);
-        } else {
-            thread::sleep(Duration::from_millis(2));
         }
     }
 }
@@ -1222,10 +1193,8 @@ impl Window {
             }
         }
         let request = export::Request {
-            #[cfg(feature = "master-export")]
-            master: None,
             full_length: (!self.clip).then_some(self.total),
-            source: self.source.clone(),
+            source: self.source.clone().into(),
             timeline: self.timeline(c),
             stage: self.stage.clone(),
             settings: Config {

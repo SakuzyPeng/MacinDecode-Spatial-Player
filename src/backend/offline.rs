@@ -80,6 +80,57 @@ pub fn check_cancel(stop: &AtomicBool) -> Result<(), String> {
     }
 }
 
+/// Inspect the actual decoder selection before a noninteractive export.
+/// A raw stream can report its end via the index, or only at EOF. Drain its
+/// bounded scene queue while waiting, without retaining the audio.
+#[cfg(video_export)]
+pub(crate) fn probe(
+    source: &PlaybackSource,
+    stop: &AtomicBool,
+) -> Result<(crate::decoder::DecodeMetrics, u64), String> {
+    let mut decoder = DecoderController::new();
+    decoder.ensure_open_source(source);
+    let reader = decoder.scene_reader();
+    let mut last = 0;
+    loop {
+        check_cancel(stop)?;
+        decoder.poll();
+        let snapshot = decoder.snapshot();
+        if matches!(
+            snapshot.phase(),
+            DecodePhase::Failed | DecodePhase::Unavailable
+        ) {
+            return Err(snapshot.detail().unwrap_or("Cannot open source").into());
+        }
+        if let Some(metrics) = snapshot.metrics()
+            && metrics.sample_rate() != 0
+            && metrics.scene_signature().is_some()
+            && let Some(duration) = metrics.duration_frames()
+        {
+            return Ok((metrics.clone(), duration));
+        }
+        if let Some(block) = reader.try_pop() {
+            last = last.max(
+                (block.start_frame() + i64::from(block.duration_frames()))
+                    .max(0)
+                    .cast_unsigned(),
+            );
+        } else if reader.is_end_of_stream() {
+            decoder.poll();
+            let snapshot = decoder.snapshot();
+            let metrics = snapshot.metrics().ok_or_else(|| {
+                snapshot
+                    .detail()
+                    .unwrap_or("Cannot read media duration")
+                    .to_owned()
+            })?;
+            return Ok((metrics.clone(), metrics.duration_frames().unwrap_or(last)));
+        } else {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
 /// What a [`walk`] renders to stereo.
 #[cfg(video_export)]
 #[derive(Clone, Copy)]

@@ -1,5 +1,6 @@
 //! File-driven, device-independent video export. The project owns the
 //! timeline and resolves all paths before the first frame is rendered.
+mod input;
 mod model;
 mod settings;
 mod validate;
@@ -7,11 +8,7 @@ mod validate;
 use super::Config;
 use crate::{backend::OutputSettings, preferences, scene3d::camera::Camera};
 use model::{Cue, Output, Palette, Project, Scene, Source, SourceKind};
-use std::{
-    fs,
-    io::Read as _,
-    path::{Path, PathBuf},
-};
+use std::{fs, io::Read as _, path::Path};
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -45,25 +42,11 @@ fn parse_file(file: &Path) -> Result<Project, String> {
     Ok(project)
 }
 
-fn resolve(file: &Path) -> Result<Resolved, String> {
-    let Project {
-        inherit,
-        mut source,
-        mut output,
-        video,
-        audio,
-        scene,
-        timeline,
-        ..
-    } = parse_file(file)?;
-    let root = file.parent().unwrap_or(Path::new("."));
-    validate::timeline(&timeline)?;
-    let prefs = if let Some(path) = inherit {
-        preferences::read_document(&settings::input(root, &path, "inherit")?)
-            .map_err(|e| format!("inherit: {e}"))?
-    } else {
-        preferences::AppPreferences::default()
-    };
+fn resolve_paths(
+    root: &Path,
+    source: &mut Source,
+    output: &mut Output,
+) -> Result<SourceKind, String> {
     source.path = settings::input(root, &source.path, "source.path")?;
     for (name, path) in [
         ("source.cover", &mut source.cover),
@@ -113,6 +96,29 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
     {
         return Err("output.end: must be later than output.start".into());
     }
+    Ok(kind)
+}
+
+fn resolve(file: &Path) -> Result<Resolved, String> {
+    let Project {
+        inherit,
+        mut source,
+        mut output,
+        video,
+        audio,
+        scene,
+        timeline,
+        ..
+    } = parse_file(file)?;
+    let root = file.parent().unwrap_or(Path::new("."));
+    validate::timeline(&timeline)?;
+    let prefs = if let Some(path) = inherit {
+        preferences::read_document(&settings::input(root, &path, "inherit")?)
+            .map_err(|e| format!("inherit: {e}"))?
+    } else {
+        preferences::AppPreferences::default()
+    };
+    let kind = resolve_paths(root, &mut source, &mut output)?;
     let clip = output.start.is_some() || output.end.is_some();
     let mut config = prefs.video_export;
     let mut sound = prefs.output;
@@ -146,6 +152,12 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
             return Err("scene.palette: compact and amber require ADM object names".into());
         }
     }
+    if scene.lyrics.is_none()
+        && (source.lyrics.is_some() || scene.cover == Some(model::Cover::Wall))
+        && config.lyrics.mode == crate::lyrics::Mode::Off
+    {
+        config.lyrics.mode = crate::lyrics::Mode::Subtitles;
+    }
     settings::scene(&mut config, &mut camera, &scene);
     config.lyric_offset = source.lyrics_offset_ms.unwrap_or(0);
     Ok(Resolved {
@@ -160,6 +172,9 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
     })
 }
 
+const USAGE: &str =
+    "Usage: --export-project PROJECT.json | --check-project PROJECT.json | --project-schema";
+
 pub fn command() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -170,20 +185,45 @@ pub fn command() -> Result<(), String> {
             );
             Ok(())
         }
-        [key, file] if key == "--check-project" => {
-            let p = resolve(&PathBuf::from(file))?;
+        [key, file] if key == "--check-project" || key == "--export-project" => {
+            let job = resolve(Path::new(file))?;
+            let prepared = input::prepare(&job)?;
             eprintln!(
-                "Project: {:?}, {:?} @ {} fps, {:?}, {} events -> {}",
-                p.kind,
-                p.video.size,
-                p.video.fps,
-                p.video.audio_mode,
-                p.cues.len(),
-                p.output.path.display()
+                "Project: {:?}, {:?} @ {} fps, {} video frames, {:?}, {} events -> {}",
+                job.kind,
+                job.video.size,
+                job.video.fps,
+                prepared.timeline.frame_count(),
+                job.video.audio_mode,
+                job.cues.len(),
+                job.output.path.display()
             );
-            Ok(())
+            if key == "--check-project" {
+                return Ok(());
+            }
+            if !job.cues.is_empty() {
+                return Err("Timeline actions require the animation engine".into());
+            }
+            let gpu = super::Gpu::headless()?;
+            if !gpu.supports(job.video.samples) {
+                return Err(format!(
+                    "video.samples: GPU does not support {}x MSAA",
+                    job.video.samples
+                ));
+            }
+            super::master::run_job(&super::Request {
+                source: prepared.source,
+                stage: prepared.stage,
+                timeline: prepared.timeline,
+                full_length: prepared.full_length,
+                settings: job.video,
+                audio: job.audio,
+                output: job.output.path,
+                replace: false,
+                gpu,
+            })
         }
-        _ => Err("Usage: --check-project PROJECT.json | --project-schema".into()),
+        _ => Err(USAGE.into()),
     }
 }
 

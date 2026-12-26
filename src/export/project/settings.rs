@@ -1,7 +1,10 @@
 //! Map just the explicitly supplied properties onto an export configuration.
 //! Legacy preferences are validated by their own reader; bad project values
 //! must produce an error rather than being clamped like a saved slider.
-use super::model::*;
+use super::model::{
+    Audio, AudioMode, Codec, Cover, Effect, Layout, Projection, Quality, Readout, Renderer,
+    Rolloff, Room, RoomInput, RoomQuality, Scene, Track, Translation, Video,
+};
 use crate::{
     app::MeterReadout,
     backend::{

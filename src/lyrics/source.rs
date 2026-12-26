@@ -148,6 +148,41 @@ impl Assets {
         }
     }
 
+    /// Deterministic project assets: do not pick up neighboring files or
+    /// replace a misspelled commentary path with an embedded song lyric.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn for_project(
+        media: Option<&MediaSource>,
+        cover: Option<&Path>,
+        lyrics: Option<&Path>,
+    ) -> Result<Self, String> {
+        let mut assets = Self::default();
+        if let Some(path) = lyrics {
+            assets.external(path.to_owned());
+            if assets.lyrics.is_none() {
+                return Err(format!(
+                    "source.lyrics: cannot read commentary from {}",
+                    path.display()
+                ));
+            }
+        }
+        if let Some(path) = cover {
+            if let Some(bytes) = sidecar::read(path, sidecar::MAX_COVER_BYTES) {
+                assets.read_cover(&bytes);
+            }
+            if assets.art.is_none() {
+                return Err(format!("source.cover: cannot decode {}", path.display()));
+            }
+        }
+        if let Some(media) = media {
+            let file = media.open()?;
+            if file.is_mp4() {
+                assets.embedded(&file.mp4_metadata()?.bytes);
+            }
+        }
+        Ok(assets)
+    }
+
     pub(crate) fn load(media: &MediaSource, manual: &Path, folder: &Path) -> Self {
         let path = media.path();
         let mut assets = Self::default();

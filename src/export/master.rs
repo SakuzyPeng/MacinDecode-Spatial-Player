@@ -1,8 +1,6 @@
 //! Headless, opt-in master export. Read a snapshot of the player's settings
 //! without opening its library, acquiring its lock or saving any preferences.
-use super::{
-    Config, Gpu, PlaybackSource, Request, SpatialBackendKind, Stage, Timeline, config, run,
-};
+use super::{Config, Gpu, Request, SpatialBackendKind, Stage, Timeline, config, run};
 use crate::{
     backend::BinauralRenderer,
     decoder::master::Stream,
@@ -20,7 +18,7 @@ use std::{
 };
 
 #[derive(Clone, Copy)]
-enum Palette {
+pub(super) enum Palette {
     Instruments,
     Amber,
 }
@@ -89,7 +87,7 @@ fn instrument_colour(name: &str) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn palette(stream: Stream, style: Palette) -> Result<BTreeMap<u64, Color32>, String> {
+pub(super) fn palette(stream: Stream, style: Palette) -> Result<BTreeMap<u64, Color32>, String> {
     let (colour, bed_colour) = match style {
         Palette::Instruments => (
             instrument_colour as fn(&str) -> Color32,
@@ -156,8 +154,12 @@ pub fn command() -> Result<(), String> {
         prefix,
         style,
     )?;
+    run_job(&request)
+}
+
+pub(super) fn run_job(request: &Request) -> Result<(), String> {
     let mut last = None;
-    run(&request, &Arc::new(AtomicBool::new(false)), |progress| {
+    run(request, &Arc::new(AtomicBool::new(false)), |progress| {
         let bucket = (
             progress.stage.clone(),
             progress.frames * 20 / progress.total,
@@ -285,8 +287,10 @@ fn request(
     // Prefix runs require an already cut companion of exactly this length.
     // The same GPAC duration checks as a full export apply to both tracks.
     Ok(Request {
-        master: Some(master.to_owned()),
-        source: PlaybackSource::Media(media),
+        source: super::ExportSource::Master {
+            path: master.to_owned(),
+            companion: Some(media),
+        },
         timeline,
         full_length: Some(frames),
         stage,

@@ -47,42 +47,42 @@ fn main() {
     }
 }
 
+fn headless_export() -> Option<Result<(), String>> {
+    let arg = std::env::args_os().nth(1)?;
+    let mode = match arg.to_str()? {
+        "--check-project" | "--project-schema" | "--export-project" => "project-export",
+        "--export-master" => "master-export",
+        _ => return None,
+    };
+    #[cfg(all(video_export, feature = "master-export"))]
+    {
+        let command = if mode == "master-export" {
+            export::master::command
+        } else {
+            export::project::command
+        };
+        let run = || {
+            std::thread::Builder::new()
+                .name(mode.into())
+                .stack_size(16 * 1024 * 1024)
+                .spawn(command)
+                .map_err(|e| e.to_string())?
+                .join()
+                .map_err(|_| format!("{mode} worker panicked"))?
+        };
+        Some(run())
+    }
+    #[cfg(not(all(video_export, feature = "master-export")))]
+    Some(Err(format!(
+        "{mode} requires --features master-export on a video export target"
+    )))
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(macinrender_output)]
     let _builtin_sofa = macindecode_macinrender::BuiltinSofa::shared();
-    if std::env::args_os()
-        .nth(1)
-        .as_deref()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|arg| {
-            matches!(
-                arg,
-                "--check-project" | "--project-schema" | "--export-project"
-            )
-        })
-    {
-        #[cfg(all(video_export, feature = "master-export"))]
-        return std::thread::Builder::new()
-            .name("project-export".into())
-            .stack_size(16 * 1024 * 1024)
-            .spawn(export::project::command)?
-            .join()
-            .map_err(|_| "Project export worker panicked")?
-            .map_err(Into::into);
-        #[cfg(not(all(video_export, feature = "master-export")))]
-        return Err(
-            "Project export requires --features master-export on a video export target".into(),
-        );
-    }
-    #[cfg(all(video_export, feature = "master-export"))]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--export-master")) {
-        return std::thread::Builder::new()
-            .name("master-export".into())
-            .stack_size(16 * 1024 * 1024)
-            .spawn(export::master::command)?
-            .join()
-            .map_err(|_| "Master export worker panicked")?
-            .map_err(Into::into);
+    if let Some(result) = headless_export() {
+        return result.map_err(Into::into);
     }
     let options = install_check::Options::parse()?;
     let directory = match options.directory.clone().map_or_else(

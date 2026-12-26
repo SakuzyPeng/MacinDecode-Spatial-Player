@@ -132,3 +132,76 @@ fn static_output_and_audio_are_validated_together() {
     doc["audio"]["codec"] = json!("flac");
     assert!(read(tmp.path(), &doc).unwrap_err().contains("audio.codec"));
 }
+
+#[test]
+fn adm_clip_does_not_require_a_companion_or_sidecar_search() {
+    use macin_atmos::{MasterSpec, MasterWriter, ObjectSpec, PcmBlock, TrackId};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let spec = MasterSpec {
+        objects: vec![ObjectSpec::new(TrackId(1), "vocals:direct")],
+        ..Default::default()
+    };
+    let mut writer = MasterWriter::create(root.join("minimal.wav"), spec).unwrap();
+    let pcm = vec![0.; 11 * 4800];
+    writer
+        .write_block(PcmBlock::F32Interleaved(&pcm), &[])
+        .unwrap();
+    writer.finish().unwrap();
+    fs::write(root.join("minimal.lrc"), "[00:00.00]Unexpected").unwrap();
+    let mut doc = json!({"version":1,"source":{"path":"minimal.wav"},
+        "output":{"path":"clip.mp4","start":"00:00.025","end":"00:00.075"},
+        "audio":{"mode":"video_only"}});
+    let job = read(root, &doc).unwrap();
+    let p = input::prepare(&job).unwrap();
+    assert!(p.source.original().is_none());
+    assert!(p.stage.assets.unwrap().lyrics.is_none());
+    assert_eq!(p.full_length, None);
+    assert_eq!(p.timeline.start, 1200);
+    assert_eq!(p.timeline.end, 3600);
+    assert_eq!(p.timeline.frame_count(), 3);
+    fs::write(root.join("comments.lrc"), "[00:00.01]开始").unwrap();
+    image::RgbImage::new(8, 8)
+        .save(root.join("cover.png"))
+        .unwrap();
+    doc["source"]["lyrics"] = json!("comments.lrc");
+    doc["source"]["cover"] = json!("cover.png");
+    doc["audio"] = json!({"mode":"binaural","renderer":"room"});
+    let job = read(root, &doc).unwrap();
+    let p = input::prepare(&job).unwrap();
+    let art = p.stage.assets.unwrap();
+    assert!(art.lyrics.is_some());
+    assert!(art.art.is_some());
+    doc["output"]["end"] = json!("00:01");
+    assert!(
+        input::prepare(&read(root, &doc).unwrap())
+            .err()
+            .unwrap()
+            .contains("output.start/end")
+    );
+    doc["output"] = json!({"path":"whole.mp4"});
+    doc["audio"] = json!({"mode":"dual"});
+    assert!(read(root, &doc).unwrap_err().contains("source.companion"));
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn media_probe_reports_the_real_decoder_mode() {
+    use crate::decoder::PlaybackSource;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (file, mode) in [
+        ("tests/fixtures/openjoc/48000-2ch.ec3", "E-AC-3 channels"),
+        ("tests/fixtures/openjoc/idx2.ec3", "JOC objects"),
+        ("assets/audio/atmos-assist-source.m4a", "JOC compatibility"),
+    ] {
+        let media = crate::media::MediaSource::new(&root.join(file));
+        let (metrics, frames) = crate::backend::offline::probe(
+            &PlaybackSource::Media(media),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(metrics.sample_rate(), 48000);
+        assert!(frames > 0);
+        assert!(metrics.openjoc_mode().unwrap().starts_with(mode));
+    }
+}

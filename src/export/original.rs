@@ -1,7 +1,7 @@
 //! The source track bypasses the entire binaural processing chain.
 //! Reuse the decoder's open media handle, even if the file has since moved.
 use super::{
-    PlaybackSource, Request, Timeline,
+    ExportSource, Request, Timeline,
     config::{AudioMode, AudioTrack},
 };
 use crate::media::MediaCodec;
@@ -15,15 +15,15 @@ use std::{
 };
 
 pub(super) fn validate(
-    source: &PlaybackSource,
+    source: &ExportSource,
     timeline: Timeline,
     full_length: Option<u64>,
 ) -> Result<(), String> {
     if timeline.start != 0 || full_length != Some(timeline.end) {
         return Err("Original audio requires the complete track. Choose Full.".into());
     }
-    if source.path().is_none() {
-        return Err("The demo has no original audio track.".into());
+    if source.original().is_none() {
+        return Err("The source has no original audio track.".into());
     }
     Ok(())
 }
@@ -34,7 +34,7 @@ pub(super) fn mux(
     output: &Path,
     stop: &Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let PlaybackSource::Media(media) = &job.source else {
+    let Some(media) = job.source.original() else {
         return Err("Missing original media".into());
     };
     let file = media.open()?;
@@ -104,10 +104,13 @@ pub(super) fn mux(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decoder::PlaybackSource;
 
     #[test]
     fn original_audio_requires_an_explicit_untrimmed_media_track() {
-        let source = PlaybackSource::Media(crate::media::MediaSource::new(Path::new("test.ec3")));
+        let source = ExportSource::from(PlaybackSource::Media(crate::media::MediaSource::new(
+            Path::new("test.ec3"),
+        )));
         let t = Timeline {
             rate: 48000,
             start: 0,
@@ -129,6 +132,6 @@ mod tests {
             )
             .is_err()
         );
-        assert!(validate(&PlaybackSource::Demo, t, full).is_err());
+        assert!(validate(&PlaybackSource::Demo.into(), t, full).is_err());
     }
 }

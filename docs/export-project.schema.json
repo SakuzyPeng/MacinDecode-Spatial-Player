@@ -788,7 +788,7 @@
           ]
         },
         "path": {
-          "description": "A new .mp4 (HEVC) or .mov (ProRes) file.",
+          "description": "A new .mp4 (HEVC) or .mov (`ProRes`) file.",
           "minLength": 1,
           "type": "string"
         },
@@ -1366,7 +1366,7 @@
           ]
         },
         "hdr": {
-          "description": "HEVC uses Dolby Vision 8.4. ProRes uses HLG.",
+          "description": "HEVC uses Dolby Vision 8.4. `ProRes` uses HLG.",
           "type": [
             "boolean",
             "null"

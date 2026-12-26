@@ -40,12 +40,43 @@ const ENCODE_QUEUE_DEPTH: usize = 16;
 const AUDIO_IO_BUFFER_BYTES: usize = 256 * 1024;
 const AUDIO_CHUNK_FRAMES: usize = 4096;
 
-pub struct Request {
-    /// Optional ADM scene and binaural source. The companion media supplies
-    /// the unmodified spatial track and artwork only.
+/// The ADM scene can stand on its own. A companion never substitutes for
+/// the scene, and is only consumed by artwork lookup and original-track mux.
+pub enum ExportSource {
+    Playback(PlaybackSource),
     #[cfg(feature = "master-export")]
-    pub master: Option<PathBuf>,
-    pub source: PlaybackSource,
+    Master {
+        path: PathBuf,
+        companion: Option<crate::media::MediaSource>,
+    },
+}
+
+impl From<PlaybackSource> for ExportSource {
+    fn from(source: PlaybackSource) -> Self {
+        Self::Playback(source)
+    }
+}
+
+impl ExportSource {
+    fn original(&self) -> Option<&crate::media::MediaSource> {
+        match self {
+            Self::Playback(PlaybackSource::Media(media)) => Some(media),
+            Self::Playback(PlaybackSource::Demo) => None,
+            #[cfg(feature = "master-export")]
+            Self::Master { companion, .. } => companion.as_ref(),
+        }
+    }
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Playback(source) => source.path(),
+            #[cfg(feature = "master-export")]
+            Self::Master { path, .. } => Some(path),
+        }
+    }
+}
+
+pub struct Request {
+    pub source: ExportSource,
     pub timeline: Timeline,
     /// None for Clip, even if both trim handles happen to be at the extremes.
     pub full_length: Option<u64>,
@@ -58,11 +89,11 @@ pub struct Request {
 }
 impl Request {
     fn input(&self) -> offline::Input<'_> {
-        #[cfg(feature = "master-export")]
-        if let Some(path) = &self.master {
-            return offline::Input::Master(path);
+        match &self.source {
+            ExportSource::Playback(source) => source.into(),
+            #[cfg(feature = "master-export")]
+            ExportSource::Master { path, .. } => offline::Input::Master(path),
         }
-        (&self.source).into()
     }
 
     fn composition<'a>(&'a self, index: u64, frame: &'a offline::Picture) -> Composition<'a> {

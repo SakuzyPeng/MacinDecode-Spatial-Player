@@ -174,10 +174,8 @@ fn export_demo_and_real_media() {
             fps: 60,
         };
         let job = Request {
-            #[cfg(feature = "master-export")]
-            master: None,
             full_length: None,
-            source,
+            source: source.into(),
             timeline: t,
             stage: Stage {
                 title: "Scene · 对象视图".into(),
@@ -241,10 +239,8 @@ fn normalized_export_recovers_from_audio_cache_failures() {
     let read_only = dir.path().join("read-only");
     File::create(&read_only).unwrap();
     let mut job = Request {
-        #[cfg(feature = "master-export")]
-        master: None,
         full_length: None,
-        source: PlaybackSource::Demo,
+        source: PlaybackSource::Demo.into(),
         timeline: Timeline {
             rate: 48_000,
             fps: 30,
@@ -419,10 +415,8 @@ fn export_landscape_square_and_vertical_including_4k120() {
     for (size, hdr) in sdr.chain([([3840, 2160], true)]) {
         let samples = if gpu.supports(8) { 8 } else { 4 };
         let job = Request {
-            #[cfg(feature = "master-export")]
-            master: None,
             full_length: None,
-            source: PlaybackSource::Demo,
+            source: PlaybackSource::Demo.into(),
             timeline: Timeline {
                 rate: 48000,
                 fps: 120,
@@ -869,10 +863,8 @@ fn lyric_exports_share_cover_and_clock_across_formats() {
             ..Default::default()
         };
         let job = Request {
-            #[cfg(feature = "master-export")]
-            master: None,
             full_length: None,
-            source: PlaybackSource::Demo,
+            source: PlaybackSource::Demo.into(),
             timeline: Timeline {
                 start: 72_000,
                 end: 76_800,

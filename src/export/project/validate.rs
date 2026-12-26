@@ -1,5 +1,5 @@
 //! Checks that can be made without opening the source or requesting a GPU.
-use super::model::*;
+use super::model::{CameraAction, Cue, HeadAction, Motion, View};
 use crate::scene3d::params;
 use std::collections::BTreeSet;
 
@@ -72,16 +72,7 @@ pub(super) fn timeline(events: &[Cue]) -> Result<(), String> {
                     ("head.roll", h.roll.is_some()),
                 ],
             )?;
-            if h.pitch.is_some_and(|n| !(-85.0..=85.0).contains(&n)) {
-                return Err(format!("{path}.head.pitch: expected -85..85 degrees"));
-            }
-            for (field, angle) in [("yaw", h.yaw), ("roll", h.roll)] {
-                if angle.is_some_and(|n| n.abs() > 360_000.) {
-                    return Err(format!(
-                        "{path}.head.{field}: angle outside ±360000 degrees"
-                    ));
-                }
-            }
+            validate_head(h, &path)?;
         }
         if let Some(a) = cue.binaural {
             check("binaural", a.duration, &[("binaural.follow", true)])?;
@@ -102,6 +93,20 @@ pub(super) fn timeline(events: &[Cue]) -> Result<(), String> {
                     ("trails", s.trails.is_some()),
                 ],
             )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_head(h: HeadAction, path: &str) -> Result<(), String> {
+    if h.pitch.is_some_and(|n| !(-85.0..=85.0).contains(&n)) {
+        return Err(format!("{path}.head.pitch: expected -85..85 degrees"));
+    }
+    for (field, angle) in [("yaw", h.yaw), ("roll", h.roll)] {
+        if angle.is_some_and(|n| n.abs() > 360_000.) {
+            return Err(format!(
+                "{path}.head.{field}: angle outside ±360000 degrees"
+            ));
         }
     }
     Ok(())
