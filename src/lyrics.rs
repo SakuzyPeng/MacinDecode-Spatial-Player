@@ -82,6 +82,10 @@ pub struct LyricsDocument {
     pub lines: Vec<LyricLine>,
     pub timed: bool,
     pub offset: i64,
+    /// In display order, with the original indices for timing and hit testing.
+    /// Empty stamps still close a cue, but take up no space in a list.
+    nonempty: Vec<usize>,
+    has_translations: bool,
 }
 
 pub fn milliseconds(frame: u64, rate: u32) -> i64 {
@@ -267,10 +271,7 @@ impl LyricsDocument {
             }
         }
         if parsed.is_empty() {
-            return (!plain.is_empty()).then_some(Self {
-                lines: plain,
-                ..Self::default()
-            });
+            return Self::from_lines(plain, false, 0);
         }
         Self::merge(parsed, offset)
     }
@@ -298,9 +299,6 @@ impl LyricsDocument {
                 lines.push(line);
             }
         }
-        if !lines.iter().any(|l| !l.text.is_empty()) {
-            return None;
-        }
         let mut next = None;
         for line in lines.iter_mut().rev() {
             if let Some(t) = next {
@@ -320,9 +318,20 @@ impl LyricsDocument {
                 line.spans.clear();
             }
         }
+        Self::from_lines(lines, true, offset)
+    }
+    fn from_lines(lines: Vec<LyricLine>, timed: bool, offset: i64) -> Option<Self> {
+        let nonempty: Vec<_> = (0..lines.len())
+            .filter(|&i| !lines[i].text.is_empty())
+            .collect();
+        if nonempty.is_empty() {
+            return None;
+        }
         Some(Self {
+            has_translations: lines.iter().any(|l| !l.translation.is_empty()),
             lines,
-            timed: true,
+            nonempty,
+            timed,
             offset,
         })
     }
@@ -334,14 +343,16 @@ impl LyricsDocument {
         let line = &self.lines[i];
         (self.timed && !line.text.is_empty() && line.end.is_none_or(|end| ms < end)).then_some(i)
     }
-    /// Keep a reference line on the floating display across rests without
-    /// changing the timed cue or inventing sung syllables.
-    fn context_line(&self, ms: i64) -> usize {
-        let end = self.lines.partition_point(|l| l.start <= ms);
-        self.lines[..end]
-            .iter()
-            .rposition(|l| !l.text.is_empty())
-            .or_else(|| self.lines.iter().position(|l| !l.text.is_empty()))
+    fn started(&self, ms: i64) -> usize {
+        self.nonempty
+            .partition_point(|&i| self.lines[i].start <= ms)
+    }
+    /// Hold the last line across a rest and show the first before it starts.
+    /// The active cue still comes from `at`.
+    pub fn context_line(&self, ms: i64) -> usize {
+        self.nonempty
+            .get(self.started(ms).saturating_sub(1))
+            .copied()
             .unwrap_or(0)
     }
     pub fn clock(&self, media_ms: i64, adjust: i32) -> i64 {

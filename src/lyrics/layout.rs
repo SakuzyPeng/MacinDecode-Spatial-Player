@@ -340,6 +340,7 @@ fn regions(p: Pose, aspect: f32, card: f32, player: Option<(f32, f32)>) -> (Plan
 }
 
 impl Frame {
+    #[cfg(test)]
     pub fn new(
         assets: Arc<Assets>,
         style: Style,
@@ -347,6 +348,19 @@ impl Frame {
         ms: i64,
         page: usize,
         aspect: f32,
+    ) -> Self {
+        Self::sample(assets, style, pose, [ms, i64::MIN], page, aspect, None)
+    }
+
+    /// Resolve the clock and browsing position before the first layout.
+    pub fn sample(
+        assets: Arc<Assets>,
+        style: Style,
+        pose: Pose,
+        [ms, since]: [i64; 2],
+        page: usize,
+        aspect: f32,
+        browse: Option<usize>,
     ) -> Self {
         let style = style.for_assets(Some(&assets));
         let amount = pose.card_amount(&assets);
@@ -360,7 +374,7 @@ impl Frame {
             style,
             pose,
             ms,
-            since: i64::MIN,
+            since,
             plane,
             scene_uv,
             video_card,
@@ -368,7 +382,7 @@ impl Frame {
             rows: Vec::new(),
             list_top: 0.,
             line_place: None,
-            browse: None,
+            browse,
             hovered: None,
             cover: None,
             album_plane: None,
@@ -607,26 +621,6 @@ impl Frame {
         self.cover = Some(cover);
         (margin * (1. - above), 0.345 * full * above)
     }
-    pub fn follow_line(&self, doc: &LyricsDocument) -> usize {
-        if self.pose.floating() > 0. {
-            doc.context_line(self.ms)
-        } else {
-            doc.lines
-                .partition_point(|l| l.start <= self.ms)
-                .saturating_sub(1)
-        }
-    }
-
-    /// When `follow_line` gets to a line or past it.
-    fn reached(&self, doc: &LyricsDocument, line: usize) -> Option<i64> {
-        let skips_rests = self.pose.floating() > 0.;
-        doc.lines
-            .get(line..)?
-            .iter()
-            .find(|l| !skips_rests || !l.text.is_empty())
-            .map(|l| l.start)
-    }
-
     /// What is left at `now` of a step the list began at some time. It sets
     /// off quickly and settles.
     fn ahead(&self, began: i64, now: i64) -> f32 {
@@ -637,23 +631,15 @@ impl Frame {
         }
     }
 
-    /// How many lines the list has yet to move. Each line it has just reached
-    /// adds a step of its own, so it never jumps, neither when two follow each
-    /// other quickly nor over a rest that the floating display skips.
+    /// Sum only the unfinished steps between lines with text. The first
+    /// line is already in place before it starts.
     fn scroll(&self, doc: &LyricsDocument, cursor: usize) -> f32 {
         if !doc.timed || !self.style.scroll || self.browse.is_some() {
             return 0.;
         }
-        // The first line waits on the floating display before it is sung.
-        let shown = if self.pose.floating() > 0. {
-            doc.lines.iter().position(|l| !l.text.is_empty())
-        } else {
-            None
-        };
-        (shown.unwrap_or(0).max(1)..=cursor)
+        (1..=cursor)
             .rev()
-            .map_while(|line| self.reached(doc, line))
-            .map(|began| self.ahead(began, self.ms))
+            .map(|slot| self.ahead(doc.lines[doc.nonempty[slot]].start, self.ms))
             .take_while(|ahead| *ahead > 0.)
             .sum()
     }
@@ -661,15 +647,15 @@ impl Frame {
     /// How far a line has made room for its translation, and how much of the
     /// translation there is. If only one line has it, that is the one the list
     /// has reached, and it keeps it through a rest.
-    fn pairing(&self, doc: &LyricsDocument, line: usize) -> [f32; 2] {
+    fn pairing(&self, line: &LyricLine, next: Option<i64>) -> [f32; 2] {
         if self.style.translation == Translation::All {
             return [1.; 2];
         }
-        let began = doc.lines[line].start;
-        let next = self.reached(doc, line + 1);
-        if next.is_some_and(|next| next <= self.since) {
+        // A closing stamp may precede the next line by an entire rest.
+        if line.end.is_some_and(|end| end <= self.since) {
             return [0.; 2];
         }
+        let began = line.start;
         let until = next.map_or(self.ms, |next| next.min(self.ms));
         let room = 1. - self.ahead(began, until);
         let part = ease((until.saturating_sub(began) as f32 - WAIT) / ARRIVE);
@@ -687,25 +673,27 @@ impl Frame {
         let Some(doc) = &self.assets.lyrics else {
             return;
         };
-        if doc.lines.is_empty() || self.pose.shown <= 0. {
+        if doc.nonempty.is_empty() || self.pose.shown <= 0. {
             return;
         }
         let cursor = if doc.timed {
-            self.browse
-                .unwrap_or_else(|| self.follow_line(doc))
-                .min(doc.lines.len() - 1)
+            self.browse.map_or_else(
+                || doc.started(self.ms).saturating_sub(1),
+                |line| doc.nonempty.partition_point(|&i| i < line),
+            )
         } else {
-            page.min(doc.lines.len() - 1)
-        };
+            page
+        }
+        .min(doc.nonempty.len() - 1);
         let active = if doc.timed {
             doc.at(self.ms)
         } else {
-            Some(cursor)
+            Some(doc.nonempty[cursor])
         };
         let paired = matches!(
             self.style.translation,
             Translation::All | Translation::Current
-        ) && doc.lines.iter().any(|l| !l.translation.is_empty());
+        ) && doc.has_translations;
         let share = 1. - top;
         let embedded = self.pose.physical * (1. - self.pose.outside);
         let setting = Setting {
@@ -737,11 +725,9 @@ impl Frame {
         if !doc.timed || doc.at(self.ms).is_some() {
             return 1.;
         }
-        let begun = doc.lines.partition_point(|l| l.start <= self.ms);
-        let (begun, coming) = doc.lines.split_at(begun);
-        let sung = |l: &&LyricLine| !l.text.is_empty();
-        let over = begun.iter().rfind(sung).and_then(|l| l.end);
-        let next = coming.iter().find(sung).map(|l| l.start);
+        let (begun, coming) = doc.nonempty.split_at(doc.started(self.ms));
+        let over = begun.last().and_then(|&i| doc.lines[i].end);
+        let next = coming.first().map(|&i| doc.lines[i].start);
         if let (Some(over), Some(next)) = (over, next)
             && next.saturating_sub(over) < REST
         {
@@ -770,7 +756,6 @@ impl Frame {
                 value
             }
         };
-        let scroll = on_dots(self.scroll(doc, cursor), if paired { 37. } else { 25. });
         let opacity = |distance: f32| {
             if self.style.dim {
                 (0.85 - distance * 0.18).clamp(0.24, 0.76)
@@ -783,14 +768,14 @@ impl Frame {
         let place = |y: f32| (y - setting.anchor) / setting.pitch;
         let first = place(self.list_top + 0.035).ceil();
         let last = [0.97, 1.002 - 0.0588 * setting.share].map(|y| place(y).floor());
+        // Even a burst of very short cues must leave the active line on screen.
+        let scroll = on_dots(self.scroll(doc, cursor), if paired { 37. } else { 25. }).min(last[0]);
         let mut rows = Vec::new();
-        for index in cursor.saturating_sub(10)..(cursor + 11).min(doc.lines.len()) {
+        for slot in cursor.saturating_sub(10)..(cursor + 11).min(doc.nonempty.len()) {
+            let index = doc.nonempty[slot];
             let line = &doc.lines[index];
-            if line.text.is_empty() {
-                continue;
-            }
             let active = active == Some(index);
-            let away = index as f32 - cursor as f32 + scroll;
+            let away = slot as f32 - cursor as f32 + scroll;
             let distance = away.abs();
             let (lit, alpha) = if active {
                 (1., 1.)
@@ -803,7 +788,8 @@ impl Frame {
                 (lit, arrived * (opacity(distance) * (1. - lit) + lit))
             };
             let [room, part] = if paired && !line.translation.is_empty() {
-                self.pairing(doc, index)
+                let next = doc.nonempty.get(slot + 1).map(|&i| doc.lines[i].start);
+                self.pairing(line, next)
             } else {
                 [0.; 2]
             };
@@ -1336,6 +1322,82 @@ mod tests {
             assert_ne!(legible, [true; 2], "{ms}");
         }
         assert!((row(4_450, 2, true).unwrap().alpha - 1.).abs() < 0.001);
+    }
+
+    #[test]
+    fn empty_stamps_end_the_highlight_but_add_no_steps_to_the_list() {
+        use std::fmt::Write as _;
+        let mut text = String::from("[00:00]\n[00:01]one\n[00:01]eins\n");
+        for ms in 2_000..6_000 {
+            writeln!(text, "[00:0{}.{:03}]", ms / 1000, ms % 1000).unwrap();
+        }
+        text.push_str("[00:06]two\n[00:06]zwei");
+        let song = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(text.as_bytes()),
+            ..Default::default()
+        });
+        for (mode, outside) in [(Mode::Page, false), (Mode::Wall, false), (Mode::Wall, true)] {
+            let style = Style {
+                mode,
+                outside,
+                translation: Translation::Current,
+                ..Default::default()
+            };
+            let before = frame(&song, style, 500, 1.6);
+            let rest = frame(&song, style, 5_999, 1.6);
+            assert_eq!(before.rows[0].index, 1);
+            assert!(rest.rows.iter().all(|r| !r.active && r.lit <= 0.));
+            assert!(
+                rest.rows
+                    .iter()
+                    .any(|r| r.translated && r.index == 1 && r.alpha > 0.7)
+            );
+            let next = rest.rows.iter().find(|r| r.index == 4_002).unwrap();
+            for ms in (6_000..=6_450).step_by(5) {
+                let shown = frame(&song, style, ms, 1.6);
+                let active = shown
+                    .rows
+                    .iter()
+                    .find(|r| r.active && !r.translated)
+                    .unwrap();
+                assert_eq!(active.index, 4_002);
+                assert!(active.alpha > 0.99);
+                if ms == 6_000 {
+                    assert_eq!(next.area, active.area);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn starting_in_a_rest_leaves_the_previous_translation_behind() {
+        for following in ["", "\n[00:05]next", "\n[00:02]\n[00:05]next"] {
+            let text = format!("[00:00]one[00:02]\n[00:00]eins{following}");
+            let song = Arc::new(Assets {
+                lyrics: LyricsDocument::parse(text.as_bytes()),
+                ..Default::default()
+            });
+            let style = Style {
+                mode: Mode::Page,
+                translation: Translation::Current,
+                ..Default::default()
+            };
+            for since in [1_999, 2_000, 3_000] {
+                for ms in [3_000, 5_100] {
+                    let shown = Frame::sample(
+                        song.clone(),
+                        style,
+                        Pose::of(style),
+                        [ms, since],
+                        0,
+                        1.6,
+                        None,
+                    );
+                    let old = shown.rows.iter().any(|r| r.index == 0 && r.translated);
+                    assert_eq!(old, since < 2_000, "{ms} {since} {following}");
+                }
+            }
+        }
     }
 
     #[test]

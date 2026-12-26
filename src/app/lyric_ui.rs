@@ -3,7 +3,6 @@ mod inspector;
 pub(super) use inspector::{offset_controls, plain_pager};
 mod stage;
 use super::{DialogWake, PlayerApp, egui};
-use crate::decoder::PlaybackKey;
 use crate::i18n::{Text, tr};
 use crate::lyrics::{
     Assets, Link, Loader, Mode,
@@ -44,8 +43,6 @@ pub(super) struct PlayerLyrics {
     pub page: usize,
     scroll: f32,
     browse: Option<stage::Browse>,
-    /// The playback on stage and the media time it was first seen at.
-    run: Option<(PlaybackKey, i64)>,
     shown: Option<Shown>,
     zoom: bool,
     /// Freeze the clicked copy's bounds for the entire zoom, including close.
@@ -244,18 +241,24 @@ impl PlayerApp {
         if pose.shown <= 0. {
             return None;
         }
-        let [ms, since] = if let Some(doc) = &assets.lyrics {
-            let now = self.lyric_media_ms()?;
-            let began = self.lyrics.began(self.decoder.playback_key(), now);
-            [now, began].map(|media| doc.clock(media, self.lyric_offset()))
+        let clock = if let Some(doc) = &assets.lyrics {
+            // The stage may open well after playback or a seek has started.
+            let metrics = self.decoder.snapshot().metrics()?;
+            let offset = self.lyric_offset();
+            [self.source_frame(metrics), metrics.target_frame()]
+                .map(|sample| doc.clock(milliseconds(sample, metrics.sample_rate()), offset))
         } else {
             [0; 2]
         };
-        let mut frame = Frame::new(assets, style, pose, ms, self.lyrics.page, aspect);
-        frame.since = since;
-        frame.browse = self.lyrics.browse.map(|browse| browse.line);
-        frame.arrange(self.lyrics.page);
-        Some(frame)
+        Some(Frame::sample(
+            assets,
+            style,
+            pose,
+            clock,
+            self.lyrics.page,
+            aspect,
+            self.lyrics.browse.map(|browse| browse.line),
+        ))
     }
 
     fn cover_key(&self) -> Option<String> {

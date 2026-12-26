@@ -102,21 +102,20 @@ impl Composition<'_> {
         // Video frames can fall between samples. Use the actual trim sample
         // for every frame, including when the start is just before a cue.
         let t = self.timeline;
-        let [ms, began] = [t.sample(self.index), t.start].map(|sample| {
+        let clock = [t.sample(self.index), t.start].map(|sample| {
             assets.lyrics.as_ref().map_or(0, |doc| {
                 doc.clock(milliseconds(sample, t.rate), c.lyric_offset)
             })
         });
-        let mut layer = Frame::new(
+        let mut layer = Frame::sample(
             assets.clone(),
             style,
             Pose::of(style),
-            ms,
+            clock,
             c.lyric_page,
             stage.aspect_ratio(),
+            None,
         );
-        layer.since = began;
-        layer.arrange(c.lyric_page);
         let (camera, board) = screen::place(
             camera,
             room.as_ref().map(inside),
