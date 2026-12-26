@@ -301,7 +301,7 @@ impl Composition<'_> {
         camera: &Camera,
         scene: Rect,
         scale: f32,
-        protected: Option<Rect>,
+        protected: Option<(Rect, f32)>,
     ) {
         let named = self.settings.labels && self.settings.db;
         let planned = self.settings.plan && camera.is_listener();

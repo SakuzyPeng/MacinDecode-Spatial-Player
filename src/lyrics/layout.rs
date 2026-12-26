@@ -4,7 +4,7 @@
     clippy::cast_precision_loss,
     reason = "bounded lyric intervals and viewport coordinates"
 )]
-use super::{Assets, Effect, LyricsDocument, Mode, Style, Translation};
+use super::{Assets, Effect, LyricLine, LyricsDocument, Mode, Style, Translation};
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 use std::sync::Arc;
 
@@ -119,6 +119,9 @@ const ARRIVE: f32 = 320.;
 /// How much of the way from the end of the list to the place beyond it a line
 /// needs to fade.
 const FADE: f32 = 0.8;
+/// Objects that made way for the lyrics stay away through a rest shorter than
+/// this, in which they would be back for only a moment.
+const REST: i64 = 3_000;
 
 /// How much of `span` has gone by at `now` since it began.
 fn passed(began: i64, now: i64, span: f32) -> f32 {
@@ -196,6 +199,9 @@ pub struct Frame {
     /// Where the lines of a wall or a page begin: below the cover, if that is
     /// above them.
     pub(super) list_top: f32,
+    /// The place of the current line, and how far objects have to make way for
+    /// it. It stays where it is while the lines move through it.
+    line_place: Option<(Rect, f32)>,
     /// Only the live player can pin the viewport or point to a row.
     /// Neither changes the singing clock or the export's static line.
     pub browse: Option<usize>,
@@ -361,6 +367,7 @@ impl Frame {
             aspect,
             rows: Vec::new(),
             list_top: 0.,
+            line_place: None,
             browse: None,
             hovered: None,
             cover: None,
@@ -483,33 +490,32 @@ impl Frame {
             ));
         }
     }
-    fn active_area(&self) -> Option<Rect> {
+    /// What is read on a display, the current line or the album, and how far
+    /// objects have to make way for it.
+    fn reading(&self) -> Option<(Rect, f32)> {
         let cover = self.cover.map(|r| self.mount(r)[0]);
-        if self.assets.lyrics.is_none() {
-            return cover.map(|r| r.union(rect(0.08, r.bottom(), 0.84, 0.96 - r.bottom())));
-        }
-        if self.album_plane.is_some() {
-            return cover.map(|r| r.union(rect(0.18, r.bottom(), 0.64, 0.25)));
-        }
-        self.rows
-            .iter()
-            .filter(|r| r.active && !r.outgoing)
-            .map(|r| r.area)
-            .reduce(Rect::union)
+        let album = if self.assets.lyrics.is_none() {
+            cover.map(|r| r.union(rect(0.08, r.bottom(), 0.84, 0.96 - r.bottom())))
+        } else if self.album_plane.is_some() {
+            cover.map(|r| r.union(rect(0.18, r.bottom(), 0.64, 0.25)))
+        } else {
+            return self.line_place;
+        };
+        album.map(|area| (area, 1.))
     }
-    pub fn protected(&self, stage: Rect) -> Option<Rect> {
+    pub fn protected(&self, stage: Rect) -> Option<(Rect, f32)> {
         self.protected_quad(stage)
-            .map(|quad| Rect::from_points(&quad))
+            .map(|(quad, amount)| (Rect::from_points(&quad), amount))
     }
     /// Clockwise in screen coordinates. Use the same projection for the
     /// object's fade and the bounding box reserved by the nameplates.
-    pub fn protected_quad(&self, stage: Rect) -> Option<[Pos2; 4]> {
+    pub fn protected_quad(&self, stage: Rect) -> Option<([Pos2; 4], f32)> {
         if !self.visible
             || (!self.style.fade && (self.pose.physical > 0. || self.album_plane.is_some()))
         {
             return None;
         }
-        let area = self.active_area()?;
+        let (area, amount) = self.reading().filter(|(_, amount)| *amount > 0.)?;
         let corners = [
             area.left_top(),
             area.right_top(),
@@ -521,7 +527,9 @@ impl Frame {
         if seen.iter().any(|[.., w]| *w < 1e-3) {
             return None;
         }
-        Some(seen.map(|[x, y, _, w]| stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5))
+        let quad =
+            seen.map(|[x, y, _, w]| stage.min + vec2(1. + x / w, 1. - y / w) * stage.size() * 0.5);
+        Some((quad, amount))
     }
     pub(super) fn compact_album(&self) -> bool {
         // The style already names the destination. Keep the compact cover
@@ -674,6 +682,7 @@ impl Frame {
     pub fn arrange(&mut self, page: usize) {
         let (margin, top) = self.reserve_cover();
         self.list_top = top;
+        self.line_place = None;
         self.rows.clear();
         let Some(doc) = &self.assets.lyrics else {
             return;
@@ -706,11 +715,41 @@ impl Frame {
             pitch: share * if paired { 0.164 } else { 0.111 },
             anchor: top + share * mix(0.43, 0.30, embedded),
         };
+        // In a song with translations it has room for one, whether or not the
+        // line does, so that nothing changes from line to line.
+        let place = if paired {
+            setting.row(false, 1., 0.).union(setting.row(true, 1., 0.))
+        } else {
+            setting.row(false, 0., 0.)
+        };
+        self.line_place = Some((place, self.kept_clear(doc)));
         if self.pose.full > 0. {
             self.rows = self.list(doc, cursor, active, paired, setting);
         } else {
             self.double_lines(active, paired, setting);
         }
+    }
+
+    /// How far objects have to make way for the current line: altogether while
+    /// one is sung and through a short rest. In a longer one they come back,
+    /// and are out of the way again when the next line begins.
+    fn kept_clear(&self, doc: &LyricsDocument) -> f32 {
+        if !doc.timed || doc.at(self.ms).is_some() {
+            return 1.;
+        }
+        let begun = doc.lines.partition_point(|l| l.start <= self.ms);
+        let (begun, coming) = doc.lines.split_at(begun);
+        let sung = |l: &&LyricLine| !l.text.is_empty();
+        let over = begun.iter().rfind(sung).and_then(|l| l.end);
+        let next = coming.iter().find(sung).map(|l| l.start);
+        if let (Some(over), Some(next)) = (over, next)
+            && next.saturating_sub(over) < REST
+        {
+            return 1.;
+        }
+        let after = over.map_or(0., |over| 1. - ease(passed(over, self.ms, STEP)));
+        let before = next.map_or(0., |next| 1. - ease(passed(self.ms, next, STEP)));
+        after.max(before)
     }
 
     /// The lines around the cursor on a wall or a page. A line lights up at
@@ -763,8 +802,7 @@ impl Frame {
                 let arrived = ease((setting.full - 0.67 - distance.min(5.) * 0.025) / 0.20);
                 (lit, arrived * (opacity(distance) * (1. - lit) + lit))
             };
-            let pair = paired && !line.translation.is_empty();
-            let [room, part] = if pair {
+            let [room, part] = if paired && !line.translation.is_empty() {
                 self.pairing(doc, index)
             } else {
                 [0.; 2]
@@ -772,14 +810,11 @@ impl Frame {
             // Making room is a step of five dots, much like those of the scroll.
             let room = on_dots(room, 5.);
             for sub in [false, true] {
-                // A translation has its place as soon as its line is sung, so
-                // that an object in front of both makes way for them at once.
-                let there = !sub || part > 0. || pair && active;
+                let part = if sub { part } else { 1. };
                 let beyond = (first - away).max(away - last[usize::from(sub)]).max(0.);
-                if !there || beyond >= FADE {
+                if part <= 0. || beyond >= FADE {
                     continue;
                 }
-                let part = if sub { part } else { 1. };
                 rows.push(Row {
                     index,
                     area: setting.row(sub, room, away),
@@ -1301,8 +1336,6 @@ mod tests {
             assert_ne!(legible, [true; 2], "{ms}");
         }
         assert!((row(4_450, 2, true).unwrap().alpha - 1.).abs() < 0.001);
-        // The translation reserves its place at once for what is behind it.
-        assert!(row(4_000, 2, true).unwrap().alpha <= 0.);
     }
 
     #[test]

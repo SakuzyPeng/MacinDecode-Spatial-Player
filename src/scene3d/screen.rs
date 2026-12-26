@@ -31,7 +31,9 @@ pub struct Board {
     rim: f32,
     dark: bool,
     pub cut: Option<Cutout>,
-    reading: Option<[Pos2; 4]>,
+    /// Where the lyrics or the album are read, and how far objects in front of
+    /// that have to fade.
+    reading: Option<([Pos2; 4], f32)>,
     viewport: Rect,
     fade_strength: f32,
     pub(super) opacity: f32,
@@ -277,8 +279,8 @@ impl Board {
             );
         }
     }
-    /// Approximate the fraction of a projected cube covering the current
-    /// line. Work in screen space so a grazing view cannot turn a small
+    /// Approximate the fraction of a projected cube covering the place of the
+    /// current line. Work in screen space so a grazing view cannot turn a small
     /// camera movement into a jump across the display's local coordinates.
     #[allow(
         clippy::cast_possible_truncation,
@@ -286,7 +288,7 @@ impl Board {
         reason = "the fade removes at most 207 of 255 alpha levels"
     )]
     pub(super) fn object_fade(&self, camera: &Camera, position: [f32; 3]) -> u8 {
-        let Some(corners) = self.reading else {
+        let Some((corners, amount)) = self.reading else {
             return 0;
         };
         let shape = self.viewport.aspect_ratio();
@@ -306,7 +308,7 @@ impl Board {
         // Opposing edges converge as the display turns edge-on.
         let vertical = (inside(0) + inside(2) - 1.).max(0.);
         let horizontal = (inside(1) + inside(3) - 1.).max(0.);
-        (207. * self.fade_strength * vertical * horizontal).round() as u8
+        (207. * self.fade_strength * amount * vertical * horizontal).round() as u8
     }
 }
 
@@ -416,6 +418,63 @@ mod tests {
                 assert_eq!(fade_at(style, 0., 0.), 0);
             }
             camera.toggle_projection();
+        }
+    }
+
+    #[test]
+    fn objects_stay_out_of_the_way_from_line_to_line_and_come_back_in_a_long_rest() {
+        // A line without a translation, short rests, an empty cue, and then
+        // five seconds without a word.
+        let lyrics = "[00:01]one[00:02]\n[00:01]eins\n[00:02.500]two\n[00:03]three[00:04]\n\
+            [00:03]drei\n[00:04.200]\n[00:06]four[00:07]\n[00:06]vier\n\
+            [00:12]five[00:13]\n[00:12]fuenf";
+        let song = |lyrics: &str| {
+            std::sync::Arc::new(Assets {
+                lyrics: LyricsDocument::parse(lyrics.as_bytes()),
+                ..Default::default()
+            })
+        };
+        let (timed, plain) = (song(lyrics), song("one\ntwo\nthree"));
+        for (mode, reading) in [(Mode::Screen, 0.25), (Mode::Wall, 0.09)] {
+            let style = Style {
+                mode,
+                ..Style::default()
+            };
+            let camera = Camera::default().with_angles(0., 0.);
+            let fade = |song: &std::sync::Arc<Assets>, y: f32, ms: i64| {
+                let mut layer = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 1.7);
+                let (view, board) = place(camera, None, Some(&mut layer), 0);
+                board.unwrap().object_fade(&view, [0.5, y, 0.])
+            };
+            let whole = fade(&timed, reading, 1_500);
+            assert!(whole > 180, "{mode:?}: {whole}");
+            // Wherever a cube is, over the current line, the next or between.
+            for step in 0..8_u8 {
+                let y = reading - f32::from(step) * 0.05;
+                let mut previous = 0;
+                for ms in (0..14_000).step_by(5) {
+                    let now = fade(&timed, y, ms);
+                    assert!(
+                        now.abs_diff(previous) < 6,
+                        "{mode:?} {y} {ms}: {previous} {now}"
+                    );
+                    previous = now;
+                    // Nothing changes with the lines themselves.
+                    if (1_000..=7_000).contains(&ms) || (12_000..=13_000).contains(&ms) {
+                        assert_eq!(now, fade(&timed, y, 1_500), "{mode:?} {y} {ms}");
+                    }
+                    if (7_450..=11_550).contains(&ms) || ms <= 550 {
+                        assert_eq!(now, 0, "{mode:?} {y} {ms}");
+                    }
+                }
+            }
+            for ms in [775, 7_225, 11_775] {
+                let half = fade(&timed, reading, ms);
+                assert!(half.abs_diff(whole / 2) < 4, "{mode:?} {ms}: {half}");
+            }
+            // Plain text has no clock and is there to be read all the time.
+            let chosen = fade(&plain, reading, 0);
+            assert!(chosen > 100 && chosen == fade(&plain, reading, 60_000));
         }
     }
 
@@ -579,7 +638,7 @@ mod tests {
                 assert!((cover.aspect_ratio() * plane.aspect - 8. / 6.).abs() < 0.001);
                 let center = point(plane, cover.center(), canvas);
                 assert_eq!(frame.hit(center, canvas), Some(Target::Cover));
-                assert!(frame.protected(canvas).unwrap().contains(center));
+                assert!(frame.protected(canvas).unwrap().0.contains(center));
             }
         }
     }
