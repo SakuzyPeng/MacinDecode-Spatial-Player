@@ -2,8 +2,8 @@
 //! Legacy preferences are validated by their own reader; bad project values
 //! must produce an error rather than being clamped like a saved slider.
 use super::model::{
-    Audio, AudioMode, Codec, Cover, Effect, Layout, Projection, Quality, Readout, Renderer,
-    Rolloff, Room, RoomInput, RoomQuality, Scene, Track, Translation, Video,
+    Audio, AudioMode, BinauralSplice, Codec, Cover, Effect, Layout, Projection, Quality, Readout,
+    Renderer, Rolloff, Room, RoomInput, RoomQuality, Scene, Track, Translation, Video,
 };
 use crate::{
     app::MeterReadout,
@@ -193,7 +193,7 @@ pub(super) fn audio(
     s: &mut OutputSettings,
     a: Audio,
     clip: bool,
-) -> Result<(), String> {
+) -> Result<Vec<BinauralSplice>, String> {
     s.mode = SpatialBackendKind::SafBinaural;
     if let Some(m) = a.mode {
         c.audio_mode = match m {
@@ -264,7 +264,29 @@ pub(super) fn audio(
             }
         }
     }
-    Ok(())
+    let mut splices = Vec::new();
+    if let Some(raw_splices) = a.binaural_splices {
+        if !raw_splices.is_empty() && !c.audio_mode.binaural() {
+            return Err(
+                "audio.binaural_splices: requires audio.mode \"binaural\" or \"dual\"".into(),
+            );
+        }
+        for (i, mut splice) in raw_splices.into_iter().enumerate() {
+            let key = format!("audio.binaural_splices[{i}]");
+            splice.path = input(root, &splice.path, &format!("{key}.path"))?;
+            if splice.gain_db.is_some_and(|db| !(-36.0..=24.0).contains(&db)) {
+                return Err(format!("{key}.gain_db: expected -36..24 dB"));
+            }
+            if splice
+                .fade_ms
+                .is_some_and(|ms| !(0.0..=5_000.0).contains(&ms))
+            {
+                return Err(format!("{key}.fade_ms: expected 0..5000 ms"));
+            }
+            splices.push(splice);
+        }
+    }
+    Ok(splices)
 }
 
 pub(super) fn effect(e: Effect) -> lyrics::Effect {

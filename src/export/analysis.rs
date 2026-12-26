@@ -1,4 +1,4 @@
-use super::{AUDIO_IO_BUFFER_BYTES, CachedAudio, FrameOutput, Frames, Request};
+use super::{AUDIO_IO_BUFFER_BYTES, CachedAudio, FrameOutput, Frames, Request, splice};
 use crate::backend::{
     OutputSettings,
     offline::{self, Event},
@@ -129,6 +129,12 @@ pub(super) fn measure(
     let mut total_frames = 0u64;
     let t = job.timeline;
     let facing = |sample| job.facing(sample);
+    let mut splicer = if normalize {
+        let (specs, total_binaural_frames) = job.binaural_splices();
+        splice::BinauralSplicer::open(specs, rate, t.at_rate(t.start, rate), total_binaural_frames)?
+    } else {
+        None
+    };
     offline::walk(
         job.input(),
         t,
@@ -142,6 +148,10 @@ pub(super) fn measure(
         |event| {
             match event {
                 Event::Stereo(pcm) => {
+                    let pcm = match &mut splicer {
+                        Some(s) => s.apply(pcm)?,
+                        None => pcm,
+                    };
                     if let Some(meter) = &mut meter {
                         meter.add_frames_f32(pcm).map_err(|e| e.to_string())?;
                     }

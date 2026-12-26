@@ -27,6 +27,7 @@ pub(super) struct Prepared {
     pub stage: Stage,
     pub timeline: Timeline,
     pub full_length: Option<u64>,
+    pub source_frames: u64,
 }
 
 struct Input {
@@ -197,6 +198,42 @@ fn room(
     )))
 }
 
+fn prepare_splices(
+    job: &Resolved,
+    timeline: Timeline,
+    source_frames: u64,
+) -> Result<(Vec<crate::export::splice::BinauralSpliceSpec>, u64), String> {
+    let binaural_rate = if job.video.audio_mode.binaural()
+        && job.audio.room_selected()
+        && !job.audio.room.is_empty()
+    {
+        RoomGeometry::read(Path::new(&job.audio.room))?.sample_rate
+    } else {
+        48_000
+    };
+    let total_frames = timeline.at_rate(source_frames, binaural_rate);
+    let specs: Vec<_> = job
+        .binaural_splices
+        .iter()
+        .map(|s| {
+            let src_start = s.at.map_or(0, |t| t.sample(timeline.rate));
+            crate::export::splice::BinauralSpliceSpec {
+                path: s.path.clone(),
+                start_frame: timeline.at_rate(src_start, binaural_rate),
+                gain_db: s.gain_db.unwrap_or(0.0),
+                fade_ms: s.fade_ms.unwrap_or(5.0),
+            }
+        })
+        .collect();
+    crate::export::splice::BinauralSplicer::open(
+        &specs,
+        binaural_rate,
+        timeline.at_rate(timeline.start, binaural_rate),
+        total_frames,
+    )?;
+    Ok((specs, total_frames))
+}
+
 pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
     let input = open(job)?;
     let timeline = range(job, input.rate, input.frames)?;
@@ -244,6 +281,8 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
     }
     let full_length =
         (job.output.start.is_none() && job.output.end.is_none()).then_some(input.frames);
+    let (binaural_splices, binaural_total_frames) =
+        prepare_splices(job, timeline, input.frames)?;
     let room = room(job, input.array)?;
     let scene = super::scene::ScenePath::compile(job, input.rate, &assets)?;
     let camera = super::camera::CameraPath::compile(
@@ -257,6 +296,8 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
         scene,
         camera,
         controls: super::timeline::Controls::compile(&job.video, input.rate, &job.cues),
+        binaural_splices,
+        binaural_total_frames,
     };
     let stage = Stage {
         program: Some(Arc::new(program)),
@@ -274,6 +315,7 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
         stage,
         timeline,
         full_length,
+        source_frames: input.frames,
     })
 }
 

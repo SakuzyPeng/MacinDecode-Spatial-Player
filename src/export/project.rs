@@ -11,6 +11,8 @@ pub(crate) struct Program {
     camera: camera::CameraPath,
     scene: scene::ScenePath,
     controls: timeline::Controls,
+    binaural_splices: Vec<super::splice::BinauralSpliceSpec>,
+    binaural_total_frames: u64,
 }
 
 impl Program {
@@ -48,6 +50,12 @@ impl Program {
     pub(super) fn facing(&self, sample: u64) -> [f32; 3] {
         self.controls.facing(sample)
     }
+    pub(super) fn follow(&self, sample: u64) -> f32 {
+        self.controls.follow(sample)
+    }
+    pub(super) fn binaural_splices(&self) -> (&[super::splice::BinauralSpliceSpec], u64) {
+        (&self.binaural_splices, self.binaural_total_frames)
+    }
     pub(super) fn labels(&self, sample: u64) -> bool {
         self.controls.labels.value(sample)
     }
@@ -70,6 +78,7 @@ struct Resolved {
     output: Output,
     video: Config,
     audio: OutputSettings,
+    binaural_splices: Vec<model::BinauralSplice>,
     camera: Camera,
     scene: Scene,
     cues: Vec<Cue>,
@@ -177,7 +186,7 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
     let mut camera = Camera::from_state(config.base_camera.unwrap_or(prefs.camera));
     let scene = scene.unwrap_or_default();
     settings::video(&mut config, &output.path, video.unwrap_or_default())?;
-    settings::audio(
+    let binaural_splices = settings::audio(
         root,
         &mut config,
         &mut sound,
@@ -240,10 +249,44 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
         output,
         video: config,
         audio: sound,
+        binaural_splices,
         camera,
         scene,
         cues: timeline,
     })
+}
+
+fn warnings(job: &Resolved, program: &Program, rate: u32, frames: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    if job.video.audio_mode == super::config::AudioMode::Dual
+        && !job.video.prores
+        && job.video.mp4_audio == super::config::Sound::Flac
+        && job.video.first_audio == super::config::AudioTrack::Original
+    {
+        out.push(
+            "audio.first is \"original\" with a dual FLAC binaural track; many streaming platforms inspect only stream 0:a:0 for stereo/Hi-Res and ignore stream 0:a:1. Set \"first\": \"binaural\" to put 24-bit FLAC first."
+                .into(),
+        );
+    }
+    let step = u64::from(rate / 2).max(1);
+    let mut exterior_follow_ticks = 0u32;
+    let mut sample = 0u64;
+    while sample < frames {
+        if program.camera(sample).entered() <= 0.001 && program.follow(sample) > 0.01 {
+            exterior_follow_ticks += 1;
+            if exterior_follow_ticks >= 2 {
+                out.push(
+                    "timeline enables binaural.follow > 0 during an exterior view; head motion is subtle from afar and rotates the exterior soundstage. Prefer enabling binaural.follow only during listener (POV) segments."
+                        .into(),
+                );
+                break;
+            }
+        } else {
+            exterior_follow_ticks = 0;
+        }
+        sample = sample.saturating_add(step);
+    }
+    out
 }
 
 const USAGE: &str =
@@ -272,6 +315,16 @@ pub fn command() -> Result<(), String> {
                 job.cues.len(),
                 job.output.path.display()
             );
+            if let Some(program) = &prepared.stage.program {
+                for warning in warnings(
+                    &job,
+                    program,
+                    prepared.timeline.rate,
+                    prepared.source_frames,
+                ) {
+                    eprintln!("Warning: {warning}");
+                }
+            }
             if key == "--check-project" {
                 return Ok(());
             }

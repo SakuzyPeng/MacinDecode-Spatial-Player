@@ -5,6 +5,16 @@
     "Audio": {
       "additionalProperties": false,
       "properties": {
+        "binaural_splices": {
+          "description": "Replace time ranges of the rendered binaural track with pre-rendered stereo WAV files before loudness normalization and container muxing.",
+          "items": {
+            "$ref": "#/definitions/BinauralSplice"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "codec": {
           "anyOf": [
             {
@@ -114,6 +124,48 @@
           "type": "string"
         }
       ]
+    },
+    "BinauralSplice": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Original song start time where the WAV is spliced in (default 00:00).",
+          "pattern": "^[0-9]{1,5}:[0-5][0-9](\\.[0-9]{1,3})?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fade_ms": {
+          "description": "Raised-cosine crossfade duration in milliseconds at interior splice boundaries (default 5).",
+          "format": "float",
+          "maximum": 5000.0,
+          "minimum": 0.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "gain_db": {
+          "description": "Optional gain trim in dB applied to the spliced WAV (default 0).",
+          "format": "float",
+          "maximum": 24.0,
+          "minimum": -36.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Stereo PCM or IEEE-float WAV file matching the binaural output sample rate.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
     },
     "CameraAction": {
       "additionalProperties": false,

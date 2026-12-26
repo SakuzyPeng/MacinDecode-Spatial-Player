@@ -198,6 +198,9 @@ impl Controls {
     pub fn head(&self, sample: u64) -> [f32; 3] {
         std::array::from_fn(|i| self.head[i].value(sample))
     }
+    pub fn follow(&self, sample: u64) -> f32 {
+        self.follow.value(sample)
+    }
     pub fn facing(&self, sample: u64) -> [f32; 3] {
         let weight = self.follow.value(sample);
         if weight <= 0. {

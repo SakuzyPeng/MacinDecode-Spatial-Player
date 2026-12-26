@@ -149,7 +149,7 @@ ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM
 | `peak` | HDR 峰值为 400、600 或 1000 尼特。 |
 | `levels` | `lyrics`、`artwork`、`stage`、`panel` 取 50 至 203 尼特。`linked` 开启时面板跟随场景纸白。`sung`、`objects`、`trails`、`tips` 取 80 至 1000 尼特，渲染时受峰值限制。`rolloff` 为 `hue` 或 `luminance`。 |
 
-**音轨。** `audio.mode` 可选 `video_only`、`binaural`、`original`、`dual`。双轨的 `first` 和 `default` 各自指定 `original` 或 `binaural`。`codec` 仅控制双耳轨，MP4 支持 `aac`、`alac`、`flac`，MOV 支持 `aac`、`alac`。`normalize` 只对双耳做响度归一化。`headphones` 启用时需要继承带有效耳机补偿文件的设置。
+**音轨。** `audio.mode` 可选 `video_only`、`binaural`、`original`、`dual`。双轨的 `first` 和 `default` 各自指定 `original` 或 `binaural`（面向同时识别 24-bit FLAC 与空间音频的流媒体投稿时，推荐保持 `"first": "binaural"` 让 24-bit FLAC 位于第 1 音轨 `0:a:0`）。`codec` 仅控制双耳轨，MP4 支持 `aac`、`alac`、`flac`，MOV 支持 `aac`、`alac`。`normalize` 只对双耳做响度归一化。`headphones` 启用时需要继承带有效耳机补偿文件的设置。`audio.binaural_splices` 可传入一组外部双声道 PCM/浮点 WAV（`path`、`at`、可选 `gain_db` 与内部边界余弦淡入淡出 `fade_ms`），在响度测量、编码与双轨封装前按原曲时间无损替换对应区间的渲染双耳音轨。
 
 **整曲固定声学。** `audio.renderer` 可选 `saf_hrtf` 或 `room`。前者可用 `audio.sofa` 指定 HRTF，后者可在 `audio.room` 内填写以下字段。只写 `audio.room` 也会选择房间渲染器。时间轴的 `scene.room` 只控制画面。
 

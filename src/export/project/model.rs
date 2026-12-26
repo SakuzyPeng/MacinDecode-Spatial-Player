@@ -143,6 +143,22 @@ pub(super) struct Audio {
     pub normalize: Option<bool>,
     /// Apply the headphone profiles from the inherited settings.
     pub headphones: Option<bool>,
+    /// Replace time ranges of the rendered binaural track with pre-rendered
+    /// stereo WAV files before loudness normalization and container muxing.
+    pub binaural_splices: Option<Vec<BinauralSplice>>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BinauralSplice {
+    /// Stereo PCM or IEEE-float WAV file matching the binaural output sample rate.
+    pub path: PathBuf,
+    /// Original song start time where the WAV is spliced in (default 00:00).
+    pub at: Option<Time>,
+    /// Optional gain trim in dB applied to the spliced WAV (default 0).
+    pub gain_db: Option<f32>,
+    /// Raised-cosine crossfade duration in milliseconds at interior splice boundaries (default 5).
+    pub fade_ms: Option<f32>,
 }
 
 /// Acoustic settings are constant for the whole render.
@@ -382,7 +398,12 @@ pub(super) fn schema() -> Value {
     let mut doc = json!(schemars::schema_for!(Project));
     doc["properties"]["version"]["const"] = json!(1);
     let defs = &mut doc["definitions"];
-    for (name, key) in [("Cue", "at"), ("Output", "start"), ("Output", "end")] {
+    for (name, key) in [
+        ("Cue", "at"),
+        ("Output", "start"),
+        ("Output", "end"),
+        ("BinauralSplice", "at"),
+    ] {
         defs[name]["properties"][key]["pattern"] = json!(r"^[0-9]{1,5}:[0-5][0-9](\.[0-9]{1,3})?$");
     }
     for (name, key) in [
@@ -395,6 +416,7 @@ pub(super) fn schema() -> Value {
         ("Room", "manifest"),
         ("Room", "hrir"),
         ("Audio", "sofa"),
+        ("BinauralSplice", "path"),
     ] {
         defs[name]["properties"][key]["minLength"] = json!(1);
     }
@@ -437,6 +459,8 @@ pub(super) fn schema() -> Value {
         ("CameraAction", &["period"], 0.001, 6_000_000.),
         ("CameraAction", &["pitch"], -85., 85.),
         ("HeadAction", &["pitch"], -85., 85.),
+        ("BinauralSplice", &["gain_db"], -36., 24.),
+        ("BinauralSplice", &["fade_ms"], 0., 5_000.),
     ] {
         for &field in fields {
             let prop = &mut defs[name]["properties"][field];

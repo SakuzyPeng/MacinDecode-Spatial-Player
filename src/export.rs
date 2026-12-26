@@ -10,6 +10,7 @@ pub mod preview;
 #[cfg(feature = "master-export")]
 pub mod project;
 pub mod render;
+pub(crate) mod splice;
 
 use crate::{
     backend::{
@@ -147,6 +148,14 @@ impl Request {
             settings,
             facing: track.then_some(facing),
         }
+    }
+
+    pub(super) fn binaural_splices(&self) -> (&[splice::BinauralSpliceSpec], u64) {
+        #[cfg(feature = "master-export")]
+        if let Some(program) = &self.stage.program {
+            return program.binaural_splices();
+        }
+        (&[], self.timeline.end)
     }
 }
 
@@ -436,9 +445,19 @@ fn run_with_cache(
     let facing = |sample| job.facing(sample);
     let walk_audio = (job.settings.audio_mode.binaural() && cached_audio.is_none())
         .then(|| job.binaural(&audio, &facing));
+    let mut splicer = if walk_audio.is_some() {
+        let (specs, total_binaural_frames) = job.binaural_splices();
+        splice::BinauralSplicer::open(specs, rate, t.at_rate(t.start, rate), total_binaural_frames)?
+    } else {
+        None
+    };
     offline::walk(job.input(), t, walk_audio, job.pictures(), stop, |event| {
         match event {
             Event::Stereo(pcm) => {
+                let pcm = match &mut splicer {
+                    Some(s) => s.apply(pcm)?,
+                    None => pcm,
+                };
                 writer.audio(pcm)?;
             }
             Event::Picture(i, frame) => {

@@ -617,6 +617,8 @@ pub(in crate::export) fn demo_program(events: Value) -> Program {
         camera,
         controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
         scene,
+        binaural_splices: Vec::new(),
+        binaural_total_frames: 144_000,
     }
 }
 
@@ -640,6 +642,8 @@ pub(in crate::export) fn demo_dual_program(events: Value) -> Program {
         camera,
         controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
         scene,
+        binaural_splices: Vec::new(),
+        binaural_total_frames: 192_000,
     }
 }
 
@@ -902,4 +906,85 @@ fn auto_fit_accepts_booleans_and_modes_and_rejects_conflicting_fit_flags() {
         "timeline": [{ "at": "00:00", "camera": { "view": "listener", "fit": true } }]
     });
     assert!(read(temp.path(), &pov_fit).is_err());
+}
+
+#[test]
+fn binaural_splices_validate_settings_and_project_warnings_catch_common_pitfalls() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("track.wav"), b"").unwrap();
+    fs::write(temp.path().join("companion.m4a"), b"").unwrap();
+    fs::write(temp.path().join("intro.wav"), b"").unwrap();
+
+    // Splices cannot be attached to video_only exports.
+    let bad_mode = json!({
+        "version": 1,
+        "source": { "path": "track.wav" },
+        "output": { "path": "out.mp4" },
+        "audio": {
+            "mode": "video_only",
+            "binaural_splices": [{ "path": "intro.wav" }]
+        }
+    });
+    assert!(read(temp.path(), &bad_mode).is_err());
+
+    // Valid splice + dual FLAC with original first + exterior follow triggers both warnings.
+    let risky = json!({
+        "version": 1,
+        "source": { "path": "track.wav", "companion": "companion.m4a" },
+        "output": { "path": "out.mp4" },
+        "audio": {
+            "mode": "dual",
+            "first": "original",
+            "default": "binaural",
+            "codec": "flac",
+            "binaural_splices": [{ "path": "intro.wav", "at": "00:00", "gain_db": -1.5, "fade_ms": 8.0 }]
+        },
+        "timeline": [
+            { "at": "00:00", "camera": { "view": "back" }, "binaural": { "follow": 1.0 } }
+        ]
+    });
+    let resolved = read(temp.path(), &risky).unwrap();
+    assert_eq!(resolved.binaural_splices.len(), 1);
+    let assets = crate::lyrics::Assets::default();
+    let scene = scene::ScenePath::compile(&resolved, 48_000, &assets).unwrap();
+    let camera = camera::CameraPath::compile(&resolved, 48_000, 4 * 48_000, None, &scene).unwrap();
+    let program = Program {
+        camera,
+        scene,
+        controls: timeline::Controls::compile(&resolved.video, 48_000, &resolved.cues),
+        binaural_splices: Vec::new(),
+        binaural_total_frames: 4 * 48_000,
+    };
+    let warns = warnings(&resolved, &program, 48_000, 4 * 48_000);
+    assert_eq!(warns.len(), 2, "expected both warnings, got {warns:?}");
+    assert!(warns[0].contains("0:a:0"));
+    assert!(warns[1].contains("exterior"));
+
+    // Clean configuration (binaural first, follow only in POV) emits zero warnings.
+    let clean = json!({
+        "version": 1,
+        "source": { "path": "track.wav", "companion": "companion.m4a" },
+        "output": { "path": "out.mp4" },
+        "audio": {
+            "mode": "dual",
+            "first": "binaural",
+            "default": "binaural",
+            "codec": "flac"
+        },
+        "timeline": [
+            { "at": "00:00", "camera": { "view": "back" }, "binaural": { "follow": 0.0 } },
+            { "at": "00:02", "camera": { "view": "listener", "yaw": 20 }, "binaural": { "follow": 1.0 } }
+        ]
+    });
+    let resolved = read(temp.path(), &clean).unwrap();
+    let scene = scene::ScenePath::compile(&resolved, 48_000, &assets).unwrap();
+    let camera = camera::CameraPath::compile(&resolved, 48_000, 4 * 48_000, None, &scene).unwrap();
+    let program = Program {
+        camera,
+        scene,
+        controls: timeline::Controls::compile(&resolved.video, 48_000, &resolved.cues),
+        binaural_splices: Vec::new(),
+        binaural_total_frames: 4 * 48_000,
+    };
+    assert!(warnings(&resolved, &program, 48_000, 4 * 48_000).is_empty());
 }
