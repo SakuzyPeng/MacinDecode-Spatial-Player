@@ -47,7 +47,7 @@ pub(crate) mod pages;
 pub(crate) mod panel;
 mod queue;
 pub(crate) use pages::{files, layout_text};
-pub(crate) use stage_page::{PANE_INSET, pane_band, pane_copy};
+pub(crate) use stage_page::{PANE_INSET, PaneRows, pane_band, pane_copy};
 mod settings_window;
 pub(crate) use settings_window::{form as settings_form, rows as settings_rows};
 mod shell;

@@ -383,7 +383,21 @@ fn rows_are_taken_out_dragged_and_played_next_by_hand() {
         let output = window.draw(vec![]);
         let place = |title: &str| row(&output, title).center();
         let step = place("two").y - place("one").y;
-        assert!((step - shell::CELL).abs() < 3.);
+        if stage {
+            // The six rows share the space between the tools and the table.
+            let centres =
+                ["one", "two", "three", "four", "five", "six"].map(|title| place(title).y);
+            let mean = (centres[5] - centres[0]) / 5.;
+            assert!(mean >= shell::CELL);
+            assert!(
+                centres
+                    .windows(2)
+                    .all(|pair| (pair[1] - pair[0] - mean).abs() < 1.5),
+                "{centres:?}"
+            );
+        } else {
+            assert!((step - shell::CELL).abs() < 3.);
+        }
 
         // Above and below the middle of a row are the gaps on either side.
         drag(&mut window, place("five"), place("three") - vec2(0., 5.));

@@ -1269,6 +1269,26 @@ mod tests {
                 };
                 let _ = frame(0., vec![]);
                 let initial = frame(0.1, vec![]);
+                // The section and both fields split all 142 points left
+                // under the filter, including the space below the last field.
+                let edges: Vec<_> = initial
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| {
+                        let egui::Shape::LineSegment {
+                            points: [a, b],
+                            stroke,
+                        } = &shape.shape
+                        else {
+                            return None;
+                        };
+                        (stroke.color == theme::RULE_SOFT && b.x - a.x > 320.).then_some(a.y + 0.5)
+                    })
+                    .collect();
+                assert_eq!(edges.len(), 3, "{edges:?}");
+                for (edge, index) in edges.iter().zip([1., 2., 3.]) {
+                    assert!((edge - (45. + index * 142. / 3.)).abs() < 0.1, "{edges:?}");
+                }
                 let find = |out: &egui::FullOutput, label: &str| {
                     text_bounds(out, label)
                         .unwrap_or_else(|| panic!("missing {label}"))

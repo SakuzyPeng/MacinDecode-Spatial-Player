@@ -1109,6 +1109,56 @@ fn opening_a_long_warning_reveals_it_once_then_allows_scrolling() {
 }
 
 #[test]
+fn queue_and_diagnostics_end_with_a_whole_row_at_the_table_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), false);
+    let id = app.library.desired_browse.unwrap();
+    let files = (0..30)
+        .map(|n| dir.path().join(format!("track-{n}.ac4")))
+        .collect();
+    app.library.mutate(Mutation::Add(id, files));
+    settle(&mut app, &ctx);
+    app.library.playing = app.library.browse.clone();
+    app.meter_bank_open = false;
+    app.status = StatusLine::quiet();
+    for pane in [Pane::Queue, Pane::Diagnostics] {
+        app.shell.stage_pane = pane;
+        for (height, scale) in [(620., 1.), (757., 1.25), (809., 1.5), (871., 2.)] {
+            let raw = crate::ui_kit::tests::window(egui::vec2(1180., height), scale);
+            let mut frame = ctx.run_ui(raw, |ui| app.draw_stage_column(ui, None));
+            frame.textures_delta.clear();
+            let bottom = height
+                - shell::BOTTOM_BAND
+                - 124.
+                - if pane == Pane::Queue && app.stage_message().is_some() {
+                    31.
+                } else {
+                    0.
+                };
+            // One rule belongs to the table or message. The pane's last
+            // row must end at that same boundary, even at fractional scale.
+            let rules = column_rules(&frame);
+            assert_eq!(
+                rules.iter().filter(|y| (**y - bottom).abs() < 0.1).count(),
+                2,
+                "{pane:?} {height} at {scale}x: {bottom} {rules:?}"
+            );
+            for (label, rect, clip) in painted_text(&frame) {
+                if rect.left() < shell::CONTROL_WIDTH
+                    && rect.center().y < bottom
+                    && rect.center().y > shell::TOP_BAND + shell::CELL + 45.
+                {
+                    assert!(
+                        rect.bottom() <= clip.bottom() + 0.5,
+                        "{label} {rect:?} {clip:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn diagnostics_scroll_inside_the_minimum_stage_column_in_both_languages() {
     use crate::i18n::{self, Language};
     for language in [Language::English, Language::SimplifiedChinese] {

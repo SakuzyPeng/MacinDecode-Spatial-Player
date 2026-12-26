@@ -276,16 +276,23 @@ impl PlayerApp {
             self.decoder.request_id(),
             index.map(|index| list.entries[index].media),
         ));
-        let scroll = queue_scroll(&child, opened, index, rows.height());
+        let grid = (self.shell.page == Page::Stage)
+            .then(|| super::PaneRows::new(rows, CELL, list.entries.len()));
+        let scroll = queue_scroll(&child, opened, index, rows.height(), grid);
         let mut remove = None;
         let output = scroll.show_viewport(&mut child, |ui, viewport| {
             if from.is_some() {
                 table::scroll_at_edges(ui);
             }
-            for index in library_grid::visible_files(ui, viewport, list.entries.len()) {
+            let range = match grid {
+                Some(grid) => grid.visible(ui, viewport),
+                None => library_grid::visible_files(ui, viewport, list.entries.len()),
+            };
+            for (slot, index) in range.enumerate() {
                 let entry = &list.entries[index];
+                let height = grid.map_or(CELL, |grid| grid.height(ui, slot));
                 let (rect, response) =
-                    ui.allocate_exact_size(vec2(rows.width(), CELL), Sense::click_and_drag());
+                    ui.allocate_exact_size(vec2(rows.width(), height), Sense::click_and_drag());
                 let playing = current == Some(entry.id);
                 let over = from.is_none() && ui.rect_contains_pointer(rect);
                 let fill = if from == Some(index) {
@@ -421,7 +428,8 @@ impl PlayerApp {
         let probed = self.library.media_info.get(&entry.media);
         let info = probed.or(entry.info.as_ref()).cloned().unwrap_or_default();
         let song = self.library.catalog.track(entry.media);
-        let [first, second] = library_grid::lines(rect);
+        let text_area = Rect::from_center_size(rect.center(), vec2(rect.width(), CELL));
+        let [first, second] = library_grid::lines(text_area);
         let format = info.format.as_ref();
         let small = FontId::proportional(11.);
         // One column for all rows, as wide as the longest codec.
@@ -546,6 +554,7 @@ fn queue_scroll(
     opened: egui::Id,
     index: Option<usize>,
     height: f32,
+    grid: Option<super::PaneRows>,
 ) -> egui::ScrollArea {
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("queue-rows")
@@ -557,8 +566,13 @@ fn queue_scroll(
         previous != Some(opened)
     });
     if changed && let Some(index) = index {
-        let above = ((height / CELL - 1.) / 2.).max(0.).floor() * CELL;
-        let top = library_grid::file_top(index) - above;
+        let top = grid.map_or_else(
+            || {
+                let above = ((height / CELL - 1.) / 2.).max(0.).floor() * CELL;
+                library_grid::file_top(index) - above
+            },
+            |grid| grid.offset(index),
+        );
         scroll = scroll.vertical_scroll_offset(top.max(0.));
     }
     scroll

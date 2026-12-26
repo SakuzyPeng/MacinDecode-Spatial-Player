@@ -280,14 +280,26 @@ pub(super) fn draw(ui: &mut Ui, report: &Report, reveal_warning: bool) {
     // those no room.
     let height: f32 = sentences.iter().map(Sentence::height).sum();
     let pinned = height <= ui.available_height() / 2.;
-    let mut sentences = Some(sentences);
-    let mut show = |ui: &mut Ui| {
-        for sentence in sentences.take().into_iter().flatten() {
-            sentence.show(ui);
+    let mut items = Vec::new();
+    for sentence in sentences {
+        if pinned {
+            let height = sentence.height();
+            sentence.show(ui, height);
+        } else {
+            items.push(Item::Message(sentence));
         }
-    };
-    if pinned {
-        show(ui);
+    }
+    for section in &report.sections {
+        items.push(Item::Heading(&section.title));
+        items.extend(
+            section
+                .readings
+                .iter()
+                .map(|entry| Item::reading(ui, entry)),
+        );
+        if let Some(issue) = &section.issue {
+            items.push(Item::Message(Sentence::new(ui, issue, true)));
+        }
     }
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("stage-diagnostics")
@@ -295,23 +307,54 @@ pub(super) fn draw(ui: &mut Ui, report: &Report, reveal_warning: bool) {
     if reveal_warning && !pinned {
         scroll = scroll.vertical_scroll_offset(0.);
     }
-    rows::scroll(ui, scroll, |ui| {
-        show(ui);
-        for section in &report.sections {
-            let title = rows::band(ui, ROW);
-            let fill = title.with_max_y(title.bottom() - 1.);
-            ui.painter().rect_filled(fill, 0., theme::SIDE);
-            let text = fill.shrink2(vec2(stage_page::PANE_INSET, 0.));
-            line(ui, text, &section.title.to_uppercase(), FONT, theme::LABEL);
-            named(ui, title, &section.title);
-            for entry in &section.readings {
-                reading(ui, entry);
-            }
-            if let Some(issue) = &section.issue {
-                Sentence::new(ui, issue, true).show(ui);
-            }
-        }
-    });
+    let area = ui.available_rect_before_wrap();
+    if area.height() > 0. && !items.is_empty() {
+        scroll.show_viewport(ui, |ui, viewport| {
+            draw_readings(ui, area, viewport.top(), items);
+        });
+    }
+}
+
+/// Wrapped readings keep their extra lines. Share the rest of the pane
+/// equally among the complete rows in view, including section headings.
+fn draw_readings(ui: &mut Ui, area: Rect, offset: f32, items: Vec<Item<'_>>) {
+    let mut edges = vec![0.];
+    for item in &items {
+        edges.push(edges.last().unwrap() + item.height());
+    }
+    let height = area.height();
+    let total = edges[items.len()];
+    // The last scroll position starts at a row boundary too.
+    let last = edges
+        .partition_point(|&y| total - y > height)
+        .min(items.len() - 1);
+    let extent = (total - height).max(edges[last]);
+    ui.set_height(extent + height);
+    let offset = offset.clamp(0., extent);
+    let mut first = edges
+        .partition_point(|&y| y <= offset)
+        .saturating_sub(1)
+        .min(last);
+    let overflow = |index: usize| (items[index].height() - height).max(0.);
+    if first < last && offset > (edges[first] + overflow(first)).midpoint(edges[first + 1]) {
+        first += 1;
+    }
+    // A single warning taller than the entire pane must still scroll freely.
+    let within = (offset - edges[first]).clamp(0., overflow(first));
+    let end = edges
+        .partition_point(|&y| y <= edges[first] + height)
+        .saturating_sub(1)
+        .max(first + 1);
+    let count = u16::try_from(end - first).expect("bounded diagnostic readings");
+    let extra = (height - (edges[end] - edges[first])).max(0.) / f32::from(count);
+    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(area.translate(vec2(0., -within))));
+    body.skip_ahead_auto_ids(first);
+    let mut bottom = area.top() - within;
+    for item in items.into_iter().take(end).skip(first) {
+        bottom += item.height() + extra;
+        let row_height = bottom - body.cursor().top();
+        item.show(&mut body, row_height);
+    }
 }
 
 /// One line of text in the middle of a row, level with the button beside it.
@@ -365,39 +408,85 @@ fn band(ui: &mut Ui, report: &Report) {
     stage_page::pane_copy(ui, button, id, || report.text());
 }
 
-/// A name and its value. What does not fit on a line makes the row higher.
-fn reading(ui: &mut Ui, line: &Reading) {
-    let width = ui.available_width();
-    let name = ui.painter().layout(
-        line.name.clone(),
-        FontId::proportional(FONT),
-        theme::LABEL,
-        VALUES - stage_page::PANE_INSET - 6.,
-    );
-    let font = if line.number {
-        FontId::monospace(FONT)
-    } else {
-        FontId::proportional(FONT)
-    };
-    let value = ui.painter().layout(
-        line.value.clone(),
-        font,
-        theme::TEXT,
-        width - VALUES - stage_page::PANE_INSET,
-    );
-    let more =
-        [&name, &value].map(|text| text.size().y - text.rows.first().map_or(0., |row| row.size.y));
-    let row = rows::ruled_band(ui, ROW + more[0].max(more[1]).ceil(), theme::RULE_SOFT);
-    // The first lines stand where they would in a row of one.
-    let first = row.with_max_y(row.top() + ROW - 1.);
-    let top = rows::line_top(ui.painter(), first, FONT);
-    let level = top + baseline(&name) - baseline(&value);
-    let left = row.left() + stage_page::PANE_INSET;
-    ui.painter().galley(pos2(left, top), name, theme::LABEL);
-    selectable(ui, pos2(row.left() + VALUES, level), value);
-    let response = named(ui, row, &format!("{}: {}", line.name, line.value));
-    if let Some(hint) = &line.hint {
-        response.on_hover_text(hint);
+enum Item<'a> {
+    Heading(&'a str),
+    Message(Sentence),
+    Reading {
+        line: &'a Reading,
+        name: Arc<egui::Galley>,
+        value: Arc<egui::Galley>,
+        wrap: f32,
+    },
+}
+
+impl<'a> Item<'a> {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Heading(_) => ROW,
+            Self::Reading { wrap, .. } => ROW + wrap,
+            Self::Message(sentence) => sentence.height(),
+        }
+    }
+
+    fn reading(ui: &Ui, line: &'a Reading) -> Self {
+        let width = ui.available_width();
+        let name = ui.painter().layout(
+            line.name.clone(),
+            FontId::proportional(FONT),
+            theme::LABEL,
+            VALUES - stage_page::PANE_INSET - 6.,
+        );
+        let font = if line.number {
+            FontId::monospace(FONT)
+        } else {
+            FontId::proportional(FONT)
+        };
+        let value = ui.painter().layout(
+            line.value.clone(),
+            font,
+            theme::TEXT,
+            width - VALUES - stage_page::PANE_INSET,
+        );
+        let more = [&name, &value]
+            .map(|text| text.size().y - text.rows.first().map_or(0., |row| row.size.y));
+        Self::Reading {
+            line,
+            name,
+            value,
+            wrap: more[0].max(more[1]).ceil(),
+        }
+    }
+
+    fn show(self, ui: &mut Ui, height: f32) {
+        match self {
+            Self::Message(sentence) => sentence.show(ui, height),
+            Self::Heading(name) => {
+                let title = rows::band(ui, height);
+                let fill = title.with_max_y(title.bottom() - 1.);
+                ui.painter().rect_filled(fill, 0., theme::SIDE);
+                let text = fill.shrink2(vec2(stage_page::PANE_INSET, 0.));
+                line(ui, text, &name.to_uppercase(), FONT, theme::LABEL);
+                named(ui, title, name);
+            }
+            Self::Reading {
+                line,
+                name,
+                value,
+                wrap,
+            } => {
+                let row = rows::ruled_band(ui, height, theme::RULE_SOFT);
+                let first = row.with_max_y(row.bottom() - wrap - 1.);
+                let top = rows::line_top(ui.painter(), first, FONT);
+                let level = top + baseline(&name) - baseline(&value);
+                let left = row.left() + stage_page::PANE_INSET;
+                ui.painter().galley(pos2(left, top), name, theme::LABEL);
+                selectable(ui, pos2(row.left() + VALUES, level), value);
+                let response = named(ui, row, &format!("{}: {}", line.name, line.value));
+                if let Some(hint) = &line.hint {
+                    response.on_hover_text(hint);
+                }
+            }
+        }
     }
 }
 
@@ -424,8 +513,8 @@ impl Sentence {
         (self.text.size().y + 17.).ceil()
     }
 
-    fn show(self, ui: &mut Ui) {
-        let row = rows::band(ui, self.height());
+    fn show(self, ui: &mut Ui, height: f32) {
+        let row = rows::band(ui, height);
         let body = row.with_max_y(row.bottom() - 1.);
         ui.painter().rect_filled(body, 0., self.fill);
         let left = row.left() + stage_page::PANE_INSET;

@@ -23,6 +23,61 @@ pub(crate) const PANE_INSET: f32 = 14.;
 pub(super) const TAB_WIDTH: f32 = 55.;
 const VALUE_END: f32 = TAB_WIDTH * 4.;
 
+/// Equal-height rows in the space between a pane's tools and the track table.
+/// Scroll offsets stay in points, but both drawing and clicks use whole rows.
+#[derive(Clone, Copy)]
+pub(crate) struct PaneRows {
+    area: Rect,
+    count: usize,
+    visible: usize,
+    pitch: f32,
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "visible rows and nonnegative scroll offsets in points"
+)]
+impl PaneRows {
+    pub fn new(area: Rect, minimum: f32, count: usize) -> Self {
+        let height = area.height().max(1.);
+        let visible = ((height / minimum).floor() as usize).clamp(1, count.max(1));
+        Self {
+            area,
+            count,
+            visible,
+            pitch: height / visible as f32,
+        }
+    }
+
+    pub fn offset(self, index: usize) -> f32 {
+        index
+            .saturating_sub((self.visible - 1) / 2)
+            .min(self.count.saturating_sub(self.visible)) as f32
+            * self.pitch
+    }
+
+    pub fn visible(self, ui: &mut egui::Ui, viewport: Rect) -> std::ops::Range<usize> {
+        let first = ((viewport.top() / self.pitch).round() as usize)
+            .min(self.count.saturating_sub(self.visible));
+        ui.set_height(self.pitch * self.count as f32);
+        ui.add_space(self.area.top() - ui.cursor().top());
+        ui.skip_ahead_auto_ids(first);
+        first..(first + self.visible).min(self.count)
+    }
+
+    /// Compute each boundary from the origin to avoid cumulative rounding.
+    pub fn height(self, ui: &egui::Ui, slot: usize) -> f32 {
+        let bottom = if slot + 1 == self.visible {
+            self.area.bottom()
+        } else {
+            self.area.top() + (slot + 1) as f32 * self.pitch
+        };
+        (bottom - ui.cursor().top()).max(0.)
+    }
+}
+
 #[allow(clippy::cast_precision_loss, reason = "only visible meter slots")]
 pub(super) fn meter_pitch(height: f32, count: usize) -> f32 {
     (height / count.max(1) as f32).max(24.)
@@ -510,7 +565,8 @@ impl PlayerApp {
         if pane != Pane::NowPlaying {
             let header = zone.with_max_y(zone.top() + header_height);
             self.pane_header(ui, header, pane, &title);
-            let body = zone.with_min_y(header.bottom()).with_max_y(free);
+            // The last row shares its bottom rule with the table or notice.
+            let body = zone.with_min_y(header.bottom()).with_max_y(free + 1.);
             if body.height() > 0. {
                 self.pane_content(ui, body, pane, tracking);
             }
@@ -694,7 +750,10 @@ impl PlayerApp {
                 .max_rect(body)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        child.set_clip_rect(ui.clip_rect().intersect(body));
+        child.set_clip_rect(
+            ui.clip_rect()
+                .intersect(body.with_max_y(body.bottom() - 1.)),
+        );
         child.painter().rect_filled(body, 0., theme::BACKGROUND);
         match pane {
             Pane::Queue => self.queue_pane(&mut child, body),

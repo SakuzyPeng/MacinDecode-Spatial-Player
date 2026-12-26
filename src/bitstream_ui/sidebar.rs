@@ -4,7 +4,7 @@ use super::{
     SelectedSource, collect_details, draw_cell_label, draw_details_error, draw_section_row, egui,
     theme, tr, ui_kit, value_colour,
 };
-use crate::app::{PANE_INSET, pane_band, pane_copy, settings_rows};
+use crate::app::{PANE_INSET, PaneRows, pane_band, pane_copy, settings_rows};
 use egui::{Align2, FontId, RichText, Sense, Stroke, pos2, vec2};
 
 const ROW: f32 = 38.;
@@ -67,8 +67,10 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
     // The whole row toggles its section or copies its value, including clicks
     // directly on its text.
     ui.style_mut().interaction.selectable_labels = false;
-    scroll.show_rows(ui, ROW, rows.len(), |ui, range| {
-        for i in range {
+    let grid = PaneRows::new(ui.available_rect_before_wrap(), ROW, rows.len());
+    scroll.show_viewport(ui, |ui, viewport| {
+        for (slot, i) in grid.visible(ui, viewport).enumerate() {
+            let height = grid.height(ui, slot);
             match &rows[i] {
                 DetailTableRow::Section {
                     title,
@@ -77,7 +79,7 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
                     open,
                     depth,
                 } => {
-                    draw_section_row(ui, title, *state_id, *default_open, *open, *depth, ROW);
+                    draw_section_row(ui, title, *state_id, *default_open, *open, *depth, height);
                 }
                 DetailTableRow::Field {
                     label,
@@ -87,7 +89,7 @@ fn report(ui: &mut egui::Ui, source: &SelectedSource, snapshot: &InspectionSnaps
                     ..
                 } => {
                     let id = report_id.with((i, label, value));
-                    draw_field(ui, id, label, value, *depth, *tone);
+                    draw_field(ui, id, label, value, *depth, *tone, height);
                 }
             }
         }
@@ -101,8 +103,10 @@ fn draw_field(
     value: &str,
     depth: u8,
     tone: super::ValueTone,
+    height: f32,
 ) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     if response.clicked() {
         ui_kit::copy(ui, id, value.to_owned());
     }
@@ -132,7 +136,7 @@ fn draw_field(
             theme::ACCENT_TEXT,
         );
     }
-    let cell = rect
+    let cell = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), ROW))
         .with_min_x(rect.left() + PANE_INSET + 6. * f32::from(depth))
         .with_max_x(rect.right() - if show_copy { 62. } else { PANE_INSET });
     draw_cell_label(
@@ -149,7 +153,10 @@ fn draw_field(
             .color(value_colour(tone)),
     );
     ui.painter().line_segment(
-        [rect.left_bottom(), rect.right_bottom()],
+        [
+            rect.left_bottom() - vec2(0., 0.5),
+            rect.right_bottom() - vec2(0., 0.5),
+        ],
         Stroke::new(1., theme::RULE_SOFT),
     );
 }
