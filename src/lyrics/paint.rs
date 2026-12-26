@@ -619,10 +619,10 @@ impl Batch<'_> {
     /// block. A row keeps the place it has in its own block for as long as it
     /// is there, whether or not the other has come yet or is gone: the
     /// translation changes later than the original.
-    fn centre_caption(&mut self, frame: &Frame, line: usize, start: usize) {
+    fn centre_caption(&mut self, frame: &Frame, line: usize) -> f32 {
         let amount = frame.pose.subtitle() / frame.pose.shown.max(0.00001);
-        if amount <= 0. || start == self.vertices.len() {
-            return;
+        if amount <= 0. {
+            return 0.;
         }
         let mut ink = Rect::NOTHING;
         for (text, area) in frame.caption(line).into_iter().flatten() {
@@ -635,17 +635,36 @@ impl Batch<'_> {
             }
         }
         if !ink.is_positive() {
-            return;
+            return 0.;
         }
         let mut offset = (0.5 - ink.center().y) * amount;
         if frame.style.pixel {
             offset = (offset * self.units.y).round() / self.units.y;
         }
-        let [top, _, bottom] = self.plane.corners;
-        for vertex in &mut self.vertices[start..] {
-            for (k, coordinate) in vertex.clip.iter_mut().enumerate() {
-                *coordinate += (bottom[k] - top[k]) * offset;
+        offset
+    }
+
+    fn rows(&mut self, frame: &Frame, base: [f32; 3], sub: [f32; 3]) {
+        let mut leaving: Option<Row> = None;
+        for mut row in frame.rows.iter().copied() {
+            let offset = self.centre_caption(frame, frame.caption_of(&row));
+            row.area = row.area.translate(vec2(0., offset));
+            let sliding = frame.style.effect == Effect::Slide && row.phase < 1.;
+            // double_lines puts the departing row immediately before its
+            // replacement. Originals and delayed translations slide separately.
+            if sliding && row.outgoing {
+                leaving = Some(row);
+                continue;
             }
+            let edge = sliding.then(|| {
+                let span = leaving.map_or(row.area, |old| old.area.union(row.area));
+                let step = (row.phase * 15.).floor() / 15.;
+                mix(span.bottom(), span.top(), step)
+            });
+            if let Some(old) = leaving.take() {
+                self.text(frame, old, base, sub, edge);
+            }
+            self.text(frame, row, base, sub, edge);
         }
     }
     fn floating_shell(&mut self, frame: &Frame) {
@@ -791,7 +810,14 @@ impl Batch<'_> {
         clippy::too_many_lines,
         reason = "clip, word progress and transition all operate on the same positioned glyph"
     )]
-    fn text(&mut self, frame: &Frame, row: Row, base: [f32; 3], sub: [f32; 3]) {
+    fn text(
+        &mut self,
+        frame: &Frame,
+        row: Row,
+        base: [f32; 3],
+        sub: [f32; 3],
+        slide_edge: Option<f32>,
+    ) {
         let text = row.text(frame);
         if text.is_empty() || row.alpha <= 0. || self.vertices.len() >= MAX_VERTICES {
             return;
@@ -824,14 +850,12 @@ impl Batch<'_> {
         });
         let full = frame.pose.full;
         let fx = if full > 0. { Effect::Cut } else { style.effect };
-        let shift = row.shift(fx);
-        let mut clip = row
-            .area
-            .expand2(vec2(0., 0.35 * row.area.height()))
-            .intersect(frame.list_clip());
-        if fx == Effect::Slide && row.phase < 1. {
-            clip = row.area;
-        }
+        let (shift, mut clip) = if let Some(edge) = slide_edge {
+            row.slide(edge)
+        } else {
+            let clip = row.area.expand2(vec2(0., 0.35 * row.area.height()));
+            (Vec2::ZERO, clip.intersect(frame.list_clip()))
+        };
         if fx == Effect::Wipe && row.phase < 1. {
             clip.max.y = row.area.top() + row.area.height() * row.phase;
         }
@@ -1045,11 +1069,7 @@ pub fn paint(frame: &Frame, viewport: [f32; 2], fonts: &mut Fonts, vertices: &mu
                 srgb(theme::ACCENT),
             );
         }
-        for &row in &frame.rows {
-            let start = batch.vertices.len();
-            batch.text(frame, row, base, sub);
-            batch.centre_caption(frame, frame.caption_of(&row), start);
-        }
+        batch.rows(frame, base, sub);
     }
     if let Some(r) = frame.badge
         && let Some(art) = &frame.assets.art
@@ -1293,6 +1313,74 @@ mod tests {
                     if next.is_none() && !translation.is_empty() {
                         assert!(at(end + delay).is_empty());
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sliding_between_one_and_two_rows_keeps_the_two_originals_apart() {
+        use crate::lyrics::Mode;
+        let data = Arc::new(Assets {
+            lyrics: LyricsDocument::parse(
+                "[00:01]前后左右\n[00:03]歌声依旧\n[00:03]translation\n[00:05]上下左右".as_bytes(),
+            ),
+            ..Assets::default()
+        });
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for mode in [Mode::Subtitles, Mode::Screen] {
+            for pixel in [true, false] {
+                let style = Style {
+                    mode,
+                    pixel,
+                    effect: Effect::Slide,
+                    ..Style::default()
+                };
+                let stage = rect(0., 0., 850., 640.);
+                for start in [3000, 5000] {
+                    let mut both = false;
+                    for ms in (start..start + 360).step_by(24) {
+                        let mut frame = Frame::new(
+                            data.clone(),
+                            style,
+                            Pose::of(style),
+                            ms,
+                            0,
+                            stage.aspect_ratio(),
+                        );
+                        let (canvas, _) = frame.fit_player(stage, 19., 0);
+                        paint(
+                            &frame,
+                            (canvas.size() * 2.).into(),
+                            &mut atlas,
+                            &mut vertices,
+                        );
+                        // During a slide the old original has cooled to the base colour,
+                        // the new one is lit, and a translation has its own colour.
+                        let mut old = Rect::NOTHING;
+                        let mut new = Rect::NOTHING;
+                        let base = if mode == Mode::Screen { WHITE } else { DARK };
+                        for q in vertices.chunks(6).filter(|q| q[0].material[0] > 0.5) {
+                            let colour = &q[0].tint[..3];
+                            let row = if colour == base {
+                                &mut old
+                            } else if colour == srgb(theme::ACCENT) {
+                                &mut new
+                            } else {
+                                continue;
+                            };
+                            for [x, y] in letter_corners(q) {
+                                row.extend_with(pos2(x, -y));
+                            }
+                        }
+                        both |= old.is_positive() && new.is_positive();
+                        assert!(
+                            old.bottom() <= new.top() + 1e-5,
+                            "{mode:?} {pixel} {ms}: {old:?} {new:?}"
+                        );
+                    }
+                    assert!(both, "{mode:?} {pixel} {start}");
                 }
             }
         }

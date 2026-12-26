@@ -1058,15 +1058,17 @@ impl Row {
             &line.text
         }
     }
-    pub fn shift(self, effect: Effect) -> Vec2 {
-        if effect == Effect::Slide {
-            vec2(
-                0.,
-                self.area.height()
-                    * (1. - (self.phase * 15.).floor() / 15. - f32::from(self.outgoing)),
+    /// A slide divides the display at one moving edge. Each row moves only
+    /// while that edge crosses its own slot, even if the slots differ in size.
+    pub(super) fn slide(self, edge: f32) -> (Vec2, Rect) {
+        let edge = edge.clamp(self.area.top(), self.area.bottom());
+        if self.outgoing {
+            (
+                vec2(0., edge - self.area.bottom()),
+                self.area.with_max_y(edge),
             )
         } else {
-            Vec2::ZERO
+            (vec2(0., edge - self.area.top()), self.area.with_min_y(edge))
         }
     }
 }
