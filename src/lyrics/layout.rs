@@ -116,9 +116,11 @@ const STEP: f32 = 450.;
 const LEAVE: f32 = 400.;
 const WAIT: f32 = 130.;
 const ARRIVE: f32 = 320.;
-/// How much of the way from the end of the list to the place beyond it a line
-/// needs to fade.
-const FADE: f32 = 0.8;
+/// A whole line (including its translation) fades within the list.
+/// Leave the hairline at the edge of the glass clear.
+const EDGE: f32 = 0.006;
+const FADE_TOP: f32 = 0.060;
+const FADE_BOTTOM: f32 = 0.042;
 /// Objects that made way for the lyrics stay away through a rest shorter than
 /// this, in which they would be back for only a moment.
 const REST: i64 = 3_000;
@@ -148,7 +150,7 @@ impl Setting {
     /// current one. `room` is how far the original has moved up for the other.
     fn row(self, sub: bool, room: f32, away: f32) -> Rect {
         let (double_y, double_height, offset, scale) = if sub {
-            (0.735, 0.39, 0.063, 0.75)
+            (0.735, 0.39, 0.059, 0.75)
         } else {
             (mix(0.5, 0.315, room), mix(0.55, 0.39, room), 0., 1.)
         };
@@ -162,6 +164,12 @@ impl Setting {
             1. - x - padding,
             h,
         )
+    }
+
+    fn edge_alpha(self, bounds: Rect, top: f32) -> f32 {
+        let above = (bounds.top() - top) / self.share;
+        let below = (1. - bounds.bottom()) / self.share;
+        ease(((above - EDGE) / (FADE_TOP - EDGE)).min((below - EDGE) / (FADE_BOTTOM - EDGE)))
     }
 }
 
@@ -715,7 +723,15 @@ impl Frame {
             full: self.pose.full,
             margin,
             share,
-            pitch: share * if paired { 0.164 } else { 0.111 },
+            // The embedded wall shows one more pair below the current line.
+            // Keep the type size and fit the last translation by tightening
+            // the space between lines.
+            pitch: share
+                * if paired {
+                    mix(0.156, 0.148, embedded)
+                } else {
+                    mix(0.111, 0.102, embedded)
+                },
             anchor: top + share * mix(0.43, 0.30, embedded),
         };
         // In a song with translations it has room for one, whether or not the
@@ -730,6 +746,9 @@ impl Frame {
         } else {
             0
         };
+        // Keep a small margin for the ink as it moves between pixel rows.
+        // Tightening a pair must not let a cube cover the last few dots.
+        let place = place.expand2(vec2(0., EDGE * share * setting.full));
         self.line_place = Some((place, self.kept_clear(doc, delay)));
         if self.pose.full > 0. {
             self.rows = self.list(doc, cursor, active, paired, setting);
@@ -800,13 +819,12 @@ impl Frame {
                 0.72
             }
         };
-        // The places at both ends, counted from the cursor. At the lower one
-        // the edge may leave room for the original but not for a translation.
-        let place = |y: f32| (y - setting.anchor) / setting.pitch;
-        let first = place(self.list_top + 0.035).ceil();
-        let last = [0.97, 1.002 - 0.0588 * setting.share].map(|y| place(y).floor());
-        // Even a burst of very short cues must leave the active line on screen.
-        let scroll = on_dots(self.scroll(doc, cursor), if paired { 37. } else { 25. }).min(last[0]);
+        // Limit the combined scroll by the lowest possible extent of the
+        // active line, even before it has made room for its translation.
+        let bottom = setting.row(paired, 0., 0.).bottom();
+        let travel = (1. - bottom - FADE_BOTTOM * setting.share).max(0.);
+        let scroll = on_dots(self.scroll(doc, cursor), if paired { 35. } else { 25. })
+            .min(travel / setting.pitch);
         let mut rows = Vec::new();
         for slot in cursor.saturating_sub(10)..(cursor + 11).min(doc.nonempty.len()) {
             let index = doc.nonempty[slot];
@@ -832,20 +850,26 @@ impl Frame {
             };
             // Making room is a step of five dots, much like those of the scroll.
             let room = on_dots(room, 5.);
-            for sub in [false, true] {
+            let main = setting.row(false, room, away);
+            let sub = setting.row(true, room, away);
+            let bounds = if part > 0. { main.union(sub) } else { main };
+            let edge = setting.edge_alpha(bounds, self.list_top);
+            if edge <= 0. {
+                continue;
+            }
+            for (sub, area) in [(false, main), (true, sub)] {
                 let part = if sub { part } else { 1. };
-                let beyond = (first - away).max(away - last[usize::from(sub)]).max(0.);
-                if part <= 0. || beyond >= FADE {
+                if part <= 0. {
                     continue;
                 }
                 rows.push(Row {
                     index,
-                    area: setting.row(sub, room, away),
+                    area,
                     active,
                     translated: sub
                         || self.style.translation == Translation::Only
                             && !line.translation.is_empty(),
-                    alpha: alpha * part * ease(1. - beyond / FADE),
+                    alpha: alpha * part * edge,
                     phase: 1.,
                     outgoing: false,
                     lit,
@@ -1183,7 +1207,24 @@ mod tests {
                 };
                 let mut before = frame(&song, style, 0, aspect).rows;
                 for ms in (1..3_000).map(|tick| tick * TICK) {
-                    let now = frame(&song, style, ms, aspect).rows;
+                    let current = frame(&song, style, ms, aspect);
+                    let clip = current.list_clip();
+                    let now = current.rows;
+                    for row in &now {
+                        assert!(clip.contains_rect(row.area), "{mode:?} {ms} {row:?}");
+                        if translation == Translation::All
+                            && !row.translated
+                            && !song.lyrics.as_ref().unwrap().lines[row.index]
+                                .translation
+                                .is_empty()
+                        {
+                            let sub = now.iter().find(|r| r.index == row.index && r.translated);
+                            assert!(
+                                sub.is_some_and(|r| (r.alpha - row.alpha).abs() < 0.001),
+                                "{mode:?} {ms} {row:?} {sub:?}"
+                            );
+                        }
+                    }
                     let same =
                         |a: &Row, b: &Row| a.index == b.index && a.translated == b.translated;
                     for old in &before {
@@ -1240,11 +1281,11 @@ mod tests {
         let near = |a: f32, b: f32| (a - b).abs() < 0.0001;
         // The last page is so narrow that the cover stands above the lines.
         for (mode, aspect, translated, places, anchor, pitch) in [
-            (Mode::Page, 1.6, true, -2_isize..=3, 0.43_f32, 0.164_f32),
+            (Mode::Page, 1.6, true, -2_isize..=3, 0.43_f32, 0.156_f32),
             (Mode::Page, 1.6, false, -3..=4, 0.43, 0.111),
-            (Mode::Wall, 1.6, true, -1..=4, 0.30, 0.164),
-            (Mode::Wall, 1.6, false, -2..=6, 0.30, 0.111),
-            (Mode::Page, 0.6, true, -2..=3, 0.43, 0.164),
+            (Mode::Wall, 1.6, true, -1..=4, 0.30, 0.148),
+            (Mode::Wall, 1.6, false, -2..=6, 0.30, 0.102),
+            (Mode::Page, 0.6, true, -2..=3, 0.43, 0.156),
             (Mode::Page, 0.6, false, -3..=4, 0.43, 0.111),
         ] {
             for translation in [Translation::All, Translation::Current] {
@@ -1265,14 +1306,11 @@ mod tests {
                     } else {
                         (0.85 - place.abs() as f32 * 0.18).clamp(0.24, 0.76)
                     };
-                    // The wall is lower at its last place: the edge would cut
-                    // the translation there.
-                    let cut = mode == Mode::Wall && place == *places.end();
                     for (sub, y) in [
                         (false, y - if pair { 0.024 } else { 0. }),
-                        (true, y + 0.039),
+                        (true, y + 0.035),
                     ] {
-                        if sub && (!pair || cut) {
+                        if sub && !pair {
                             continue;
                         }
                         let row = rows.next().unwrap();
@@ -1284,8 +1322,7 @@ mod tests {
                         assert!(near(row.area.center().y, y), "{mode:?} {place} {row:?}");
                         assert!(near(row.alpha, alpha), "{mode:?} {place} {row:?}");
                         assert!(near(row.lit, f32::from(place == 0)));
-                        let text = row.area.scale_from_center2(vec2(1., 0.8));
-                        assert!(text.top() > top && text.bottom() < 1.);
+                        assert!(row.area.top() > top && row.area.bottom() < 1.);
                     }
                 }
                 assert!(rows.next().is_none());
@@ -1457,10 +1494,10 @@ mod tests {
                 for row in shown.rows.iter().filter(|r| !r.translated) {
                     // Between the places there is only the step that makes
                     // room for a translation.
-                    let y = (row.area.center().y - 0.43) / 0.164;
+                    let y = (row.area.center().y - 0.43) / 0.156;
                     let room = y - y.round();
                     assert!(
-                        room.abs() < 0.001 || (room + 0.024 / 0.164).abs() < 0.001,
+                        room.abs() < 0.001 || (room + 0.024 / 0.156).abs() < 0.001,
                         "{ms}"
                     );
                 }

@@ -501,6 +501,53 @@ impl Batch<'_> {
         }
     }
 
+    /// Fit the painted glyphs as well as their advances. Side bearings and
+    /// snapping can otherwise lose the first or last column of a long line.
+    fn fit_text(&self, frame: &Frame, area: Rect, galley: &Galley, font_size: f32) -> (Pos2, Vec2) {
+        let style = frame.style;
+        let ink = if galley.mesh_bounds.is_positive() {
+            galley.mesh_bounds
+        } else {
+            galley.rect
+        };
+        let units = self.units;
+        let ideal = (area.width() * units.x / galley.size().x.max(ink.width()).max(1.))
+            .min(area.height() * units.y / (font_size * 1.25).max(ink.height()));
+        let scale = if style.pixel && ideal >= 1. {
+            (ideal + 0.001).floor().min(ideal)
+        } else {
+            ideal
+        };
+        let unit = vec2(scale / units.x, scale / units.y);
+        let centred = if style.display_cover() && frame.assets.art.is_some() {
+            1. - frame.pose.full * (1. - frame.cover_above())
+        } else {
+            1.
+        };
+        let x = mix(
+            area.left(),
+            area.center().x - ink.center().x * unit.x,
+            centred,
+        );
+        let y = area.center().y - galley.size().y * unit.y * 0.5;
+        let min = area.min - ink.min.to_vec2() * unit;
+        let max = area.max - ink.max.to_vec2() * unit;
+        let align = |value: f32, axis: f32, lo: f32, hi: f32| {
+            if style.pixel {
+                let (a, b) = ((lo * axis).ceil(), (hi * axis).floor());
+                if a <= b {
+                    return (value * axis).round().clamp(a, b) / axis;
+                }
+            }
+            value.max(lo).min(hi)
+        };
+        let origin = pos2(
+            align(x, units.x, min.x, max.x),
+            align(y, units.y, min.y, max.y),
+        );
+        (origin, unit)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "clip, word progress and transition all operate on the same positioned glyph"
@@ -523,41 +570,7 @@ impl Batch<'_> {
             return;
         };
         let glyphs = &first.row.glyphs;
-        let units = self.units;
-        let ideal = (row.area.width() * units.x / galley.size().x.max(1.))
-            .min(row.area.height() * units.y / (font_size * 1.25));
-        let scale = if pixel && ideal >= 1. {
-            (ideal + 0.001).floor()
-        } else {
-            ideal
-        };
-        let unit = vec2(scale / units.x, scale / units.y);
-        let centred = if style.display_cover() && frame.assets.art.is_some() {
-            1. - frame.pose.full * (1. - frame.cover_above())
-        } else {
-            1.
-        };
-        // Use the ink centre, so side bearings do not pull short names
-        // away from the album's centre line.
-        let middle = if galley.mesh_bounds.is_positive() {
-            galley.mesh_bounds.center().x
-        } else {
-            galley.size().x * 0.5
-        };
-        let x = mix(
-            row.area.left(),
-            row.area.center().x - middle * unit.x,
-            centred,
-        );
-        let y = row.area.center().y - galley.size().y * unit.y * 0.5;
-        let align = |value: f32, axis: f32| {
-            if pixel {
-                (value * axis).round() / axis
-            } else {
-                value
-            }
-        };
-        let origin = pos2(align(x, units.x), align(y, units.y));
+        let (origin, unit) = self.fit_text(frame, row.area, &galley, font_size);
         if !row.outgoing && galley.mesh_bounds.is_positive() {
             self.resting_ink = self.resting_ink.union(Rect::from_min_max(
                 origin + galley.mesh_bounds.min.to_vec2() * unit,
@@ -967,6 +980,75 @@ mod tests {
     }
 
     #[test]
+    fn long_lines_keep_every_glyph_even_when_the_origin_snaps_to_pixels() {
+        use crate::lyrics::{Mode, TrackArtwork};
+        let mut atlas = fonts::atlas();
+        let mut vertices = Vec::new();
+        for text in [
+            "jazz / café / fjord / 2026 — 異なる文字と小さな句読点。",
+            "《雨の街》　暖黄的窗光 / quiet windows / jiffy",
+        ] {
+            let song = Arc::new(Assets {
+                lyrics: LyricsDocument::parse(text.as_bytes()),
+                art: Some(Arc::new(TrackArtwork {
+                    size: [1, 1],
+                    rgba: vec![255; 4],
+                })),
+                ..Default::default()
+            });
+            for (mode, width, height) in [
+                (Mode::Page, 439., 680.),
+                (Mode::Page, 1037., 649.),
+                (Mode::Wall, 1097., 615.),
+            ] {
+                for pixel in [true, false] {
+                    for cover in [true, false] {
+                        let style = Style {
+                            mode,
+                            cover,
+                            pixel,
+                            arrow: false,
+                            ..Default::default()
+                        };
+                        let frame =
+                            Frame::new(song.clone(), style, Pose::of(style), 0, 0, width / height);
+                        paint(&frame, [width, height], &mut atlas, &mut vertices);
+                        // A clipped glyph samples only part of its atlas rectangle.
+                        let (quads, tail) = vertices.as_chunks::<6>();
+                        assert!(tail.is_empty());
+                        let mut quads = quads
+                            .iter()
+                            .filter(|q| (0.5..2.5).contains(&q[0].material[0]));
+                        let galley = atlas.with_pixels_per_point(1.).layout_no_wrap(
+                            text.into(),
+                            fonts::face(pixel, fonts::japanese(text)),
+                            Color32::WHITE,
+                        );
+                        for glyph in &galley.rows[0].row.glyphs {
+                            let uv = glyph.uv_rect;
+                            if uv.is_nothing() {
+                                continue;
+                            }
+                            let quad = quads.next().unwrap();
+                            for (corner, expected) in [(0, uv.min), (2, uv.max)] {
+                                let actual = quad[corner].uv;
+                                assert!(
+                                    actual
+                                        .into_iter()
+                                        .zip(expected)
+                                        .all(|(a, b)| (a - f32::from(b)).abs() < 0.01),
+                                    "{mode:?} {pixel} {cover}: {actual:?} vs {expected:?}"
+                                );
+                            }
+                        }
+                        assert!(quads.next().is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn lines_leaving_a_narrow_page_never_run_into_the_cover_above_them() {
         use crate::lyrics::{Mode, TrackArtwork};
         // A burst of short lines carries an arrow past the top while lit.
@@ -996,20 +1078,18 @@ mod tests {
         let mut atlas = fonts::atlas();
         let (mut whole, mut bare) = (Vec::new(), Vec::new());
         let canvas = rect(0., 0., 600., 1000.);
-        let mut clipped = false;
         for ms in (0..700).chain(8_000..8_500).step_by(5) {
             let mut frame = Frame::new(song.clone(), style, Pose::of(style), ms, 0, 0.6);
             let below = frame.list_clip().top();
-            if let Some(row) = frame
-                .rows
-                .iter()
-                .find(|r| r.area.top() < below && r.alpha > 0.2)
-            {
-                let y = f32::midpoint(row.area.top(), below) * canvas.height();
-                assert_eq!(frame.hit(pos2(canvas.center().x, y), canvas), None);
-                frame.hovered = Some(row.index);
-                clipped = true;
-            }
+            assert!(
+                frame
+                    .rows
+                    .iter()
+                    .all(|r| frame.list_clip().contains_rect(r.area))
+            );
+            frame.hovered = frame.rows.iter().find(|r| r.alpha > 0.2).map(|r| r.index);
+            let y = below * canvas.height() - 1.;
+            assert_eq!(frame.hit(pos2(canvas.center().x, y), canvas), None);
             paint(&frame, [600., 1000.], &mut atlas, &mut whole);
             frame.rows.clear();
             paint(&frame, [600., 1000.], &mut atlas, &mut bare);
@@ -1022,7 +1102,6 @@ mod tests {
                 );
             }
         }
-        assert!(clipped);
     }
 
     #[test]

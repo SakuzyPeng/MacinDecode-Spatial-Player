@@ -662,7 +662,7 @@ a pixel arrow, distance dimming and pixel-step scrolling. **View transition** de
 playback. The player reads the system reduced-motion preference at startup.
 
 On **Wall** and **Page** a new line lights up at once. The line before it gives up its highlight and arrow
-while the list scrolls, and lines fade as they reach the top or bottom edge. When **Translation** shows the
+while the list scrolls. A line and its translation fade together before reaching either edge. When **Translation** shows the
 current line only, the translation dims but stays through a rest. It fades out as the next line starts, and the
 new translation then fades in. An empty timestamp marks a rest without taking up a row.
 If you seek into a rest or start an export there, the previous line has no highlight or current-line translation.
