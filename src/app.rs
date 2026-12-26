@@ -202,9 +202,6 @@ pub struct PlayerApp {
     camera: scene3d::camera::Camera,
     /// Whether source channel names and dynamic-object numbers appear on each face.
     object_numbers_visible: bool,
-    /// Whether the measured loudness channels are drawn. Measurement always
-    /// runs on the audio side; this decides only what the picture carries.
-    object_loudness_visible: bool,
     /// Whether sustained silence dims objects, independently of loudness display.
     fade_silent_objects: bool,
     /// Whether the meter bank occupies a strip to the right of the scene.
@@ -1045,7 +1042,6 @@ impl PlayerApp {
             skin_picker: None,
             camera,
             object_numbers_visible: true,
-            object_loudness_visible: true,
             fade_silent_objects: true,
             meter_bank_open: false,
             meter_grid: MeterGrid::default(),
@@ -3368,7 +3364,7 @@ impl PlayerApp {
                         objects,
                         show_element_numbers: self.object_numbers_visible,
                         hide_floor_marks: false,
-                        levels: if self.object_loudness_visible {
+                        levels: if self.preferences.dynamic_footprints {
                             scene3d::scene::LevelDisplay::Footprints
                         } else {
                             scene3d::scene::LevelDisplay::Off
@@ -3407,7 +3403,7 @@ impl PlayerApp {
         if page {
             return;
         }
-        if self.object_loudness_visible && !hide_objects {
+        if self.preferences.level_nameplates && !hide_objects {
             meter_paint::nameplates(
                 ui.painter(),
                 &camera,

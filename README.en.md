@@ -162,11 +162,10 @@ Drag to adjust just the view. In Manual, dragging turns the view and sound toget
 [The listener's view](docs/MANUAL.en.md#the-listeners-view)
 The scene draws at most 22 objects at once and says at the bottom left how many it left out.
 
-**Settings → Visual & Stage** decides how the scene is drawn: element numbers
-(IDs), object loudness (LVL), fading persistently silent objects, and the meter bank strip to the
-right of the scene. The first three are on by default and the bank is off; all four are independent
-and remembered across restarts. What each one reads — the two rings on the floor, the nameplate above
-a cube, the four marks on a meter row — is in the
+Under **Settings → Visual & Stage**, **Dynamic footprints and trails (LVL)** and **Level nameplates**
+have separate switches. By default, footprint cores and trail dots respond to the measured level
+and the numbers above the cubes stay hidden. Element labels and silent-object fading start on,
+and the meter bank starts off. The player remembers each choice. Learn how to read the displays in the
 [manual](docs/MANUAL.en.md#visual-settings).
 
 On the stage, choose **Queue**, **Bitstream details** or **Diagnostics** to switch tracks or inspect playback

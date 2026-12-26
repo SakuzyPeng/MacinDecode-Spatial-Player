@@ -466,12 +466,11 @@ follows your head.
 
 The one that moves on screen is the one that does not move in your ears.
 
-**Trails:** every object drags a string of small marks behind it, the places it has been. One is
-taken every **40 ms** and the most recent **40** are kept, so a trail is **1.6 seconds** of history;
-each mark is 0.30 of the object's own edge — floating up and down with what that mark measured, when
-the loudness readout is on — and older ones are paler. A trail **encodes age and nothing else** —
-not gain — which is what gives it a direction without needing an arrowhead: the bright end is the
-new one. Each mark also drops a fainter copy of itself onto the floor. That
+**Trails** mark where each object has been. The player takes a position every **40 ms** and keeps
+the most recent **40** marks, or **1.6 seconds** of history. Each mark starts at 0.30 of the cube's
+edge length. With **Dynamic footprints and trails (LVL)** on, it scales with the level measured at
+that point in time. Older marks are paler, so the bright end is the newest.
+Each mark also drops a fainter copy of itself onto the floor. That
 projection is not decoration: at a grazing or axis-aligned view the airborne marks carry no depth at
 all, and the projection is what still places the path on the grid.
 
@@ -663,19 +662,25 @@ playback. The player reads the system reduced-motion preference at startup.
 
 **Settings → Visual & Stage → Stage projection** shares the perspective and orthographic options with the stage toolbar. Switching retains the current view direction.
 
-Under **Settings → Visual & Stage**. Four switches. The first three are on by default, the fourth is off. Each is independent of the
-others, and all are remembered across restarts.
+Element labels, dynamic footprints and trails, and silent-object fading start on. Level nameplates and
+the meter bank start off. Each switch is independent, and the player remembers your choices across restarts.
 
 ### Element labels (IDs)
 
 Channel-based audio shows the source channel name on all six cube faces, for example `L`, `Rs` or `Ltf`. LFE cabinets also carry their source channel names. Dynamic objects keep their one-based scene numbers. Each cube face has a 17×17 grid of square dots. One-, two- and three-character labels use the same centred 5×7 lettering. Longer names can wrap, and digits retain their seven-segment shapes. Exported videos use the same labels.
 
-Labels follow the cube through occlusion and fading. Scene-relative objects use black lettering and head-locked objects use white. The `LVL` switch controls the loudness readout separately.
+Labels follow the cube through occlusion and fading. Scene-relative objects use black lettering and head-locked objects use white. Hiding level nameplates leaves these labels in place.
 
 ### Object loudness (LVL)
 
-With this on, the floor footprint carries two readings instead of one, and a nameplate floats above
-each cube.
+**Dynamic footprints and trails (LVL)** shows a gain ring and a measured core on the floor. Each
+trail dot scales with its recorded level. Turn this off to see a solid gain mark and trail dots
+whose size is independent of level.
+
+**Level nameplates** shows numeric readings above objects and LFE cabinets. Leave it off to keep
+the view clear while the footprints respond to the music. On upgrade, the previous **Object loudness
+(LVL)** setting carries over to dynamic footprints and trails. Nameplates start off. The export
+window keeps its own settings.
 
 ![The object footprint's two readings: a hairline ring at the gain the metadata asks for and a filled core at the level actually measured, with three cases — sounding, gained but empty, and silent.](../assets/readme/object-footprint.svg)
 
@@ -703,9 +708,8 @@ not a programme loudness sum. The LFE nameplate is anchored above its fixed fron
 
 ### Fading persistently silent objects
 
-The one switch that is not about a reading at all, only about whether something is drawn. It is
-independent of `LVL`: turning `LVL` off does not affect fading, and turning fading off does not
-affect the readouts.
+Silent-object fading works independently of dynamic footprints and level nameplates. The player
+keeps detecting silence even with both displays off.
 
 ![Three stages of a persistently silent object: sounding, then the readout turns to minus infinity and the plate dims, then after about two seconds the cube fades to a ghost while the gain ring stays on the floor.](../assets/readme/silent-objects.svg)
 
@@ -723,8 +727,8 @@ it is rather than restarting its hold.
 
 ### The meter bank
 
-The only one of the four that is off by default, because it is the only one that takes width from
-the scene. It opens a strip to the right of the 3D view with one row per object.
+**Meter bank (side panel)** opens a strip to the right of the 3D view with one row per object.
+You can read levels there even with nameplates hidden.
 
 Channel audio uses source names such as **L**, **Rs** and **Ltf**. The bottom two rows are reserved for LFE, with “—” for an absent channel. APAC 22.2 labels them **LFE2** and **LFE3**. Dynamic objects keep their numbers. An unnamed LFE appears as **0**, or **L1** and **L2** for two inputs. While the stage shows a room's virtual speakers, each row is a speaker. Each row shows level, metadata gain, peak hold and clipping.
 It follows the selected unit just like every other row. All bars and readout columns stay aligned,

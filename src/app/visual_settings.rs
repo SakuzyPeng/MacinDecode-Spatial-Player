@@ -65,7 +65,7 @@ impl PlayerApp {
     ) {
         use crate::scene3d::camera::ProjectionMode;
         self.draw_skin_settings(ui, context);
-        let [labels, loudness, fade, bank, room, projection] = form::cells(ui);
+        let [labels, fade, footprints, nameplates, bank, room, projection] = form::cells(ui);
         for (cell, name, note, on) in [
             (
                 labels,
@@ -74,16 +74,22 @@ impl PlayerApp {
                 &mut self.object_numbers_visible,
             ),
             (
-                loudness,
-                tr::visual_object_loudness(),
-                tr::visual_object_loudness_hint(),
-                &mut self.object_loudness_visible,
-            ),
-            (
                 fade,
                 tr::visual_fade_silent(),
                 tr::visual_fade_silent_subtitle(),
                 &mut self.fade_silent_objects,
+            ),
+            (
+                footprints,
+                tr::visual_dynamic_footprints(),
+                tr::visual_dynamic_footprints_hint(),
+                &mut self.preferences.dynamic_footprints,
+            ),
+            (
+                nameplates,
+                tr::visual_level_nameplates(),
+                tr::visual_level_nameplates_hint(),
+                &mut self.preferences.level_nameplates,
             ),
             (
                 bank,

@@ -97,7 +97,11 @@ pub struct AppPreferences {
     pub volume_leveling: LevelingMode,
     pub camera: CameraState,
     pub object_numbers: bool,
-    pub object_loudness: bool,
+    /// Keep the saved LVL choice for measured footprint cores and trail sizes.
+    #[serde(rename = "object_loudness")]
+    pub dynamic_footprints: bool,
+    /// Numeric readings above the stage objects and LFE cabinets.
+    pub level_nameplates: bool,
     pub fade_silent_objects: bool,
     pub meter_bank: bool,
     /// Draw the room renderer's room when it forms the headphone feed.
@@ -127,10 +131,9 @@ impl Default for AppPreferences {
             volume_leveling: LevelingMode::Off,
             camera: Camera::default().state(),
             object_numbers: true,
-            object_loudness: true,
+            dynamic_footprints: true,
+            level_nameplates: false,
             fade_silent_objects: true,
-            // The one object visual that is off by default: it is the only one
-            // that takes width away from the scene.
             meter_bank: false,
             room_view: true,
             speakers_on_stage: true,
@@ -343,6 +346,24 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_stage_settings_keep_their_footprints_and_start_without_nameplates() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        for enabled in [true, false] {
+            let old = serde_json::json!({
+                "version": 3,
+                "preferences": {"object_loudness": enabled, "meter_bank": true}
+            });
+            fs::write(&file, old.to_string()).unwrap();
+            let prefs = read_document(&file).unwrap();
+            assert_eq!(prefs.dynamic_footprints, enabled);
+            assert!(!prefs.level_nameplates);
+            assert!(prefs.meter_bank);
+        }
+    }
+
     #[test]
     fn future_version_with_unknown_settings_never_rolls_back_to_an_old_backup() {
         let dir = tempfile::tempdir().unwrap();

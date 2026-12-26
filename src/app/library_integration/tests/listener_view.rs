@@ -148,7 +148,7 @@ impl Stage {
     /// Objects sounding at full level, each in the room or locked to the head.
     fn show(&mut self, objects: &[([f32; 3], bool)]) {
         use crate::decoder::ContentHeadTracking::{HeadRelative, SceneRelative};
-        self.app.object_loudness_visible = true;
+        self.app.preferences.level_nameplates = true;
         let key = self.app.decoder.playback_key();
         let mirror = SceneViewMirror::new();
         let bin = crate::scene_view::loudness_bin_frames(48_000);
@@ -199,6 +199,43 @@ fn plates(output: &egui::FullOutput) -> Vec<egui::Pos2> {
 
 fn near(a: [f32; 2], b: [f32; 2], within: f32) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < within)
+}
+
+#[test]
+fn the_floor_responds_to_level_independently_of_the_numeric_readout() {
+    use crate::app::MeterReadout;
+    let mut stage = Stage::new(SpatialBackendKind::Automatic, HeadSource::Automatic);
+    stage.enter();
+    stage.show(&[([0., 0., -0.9], false)]);
+    // Keep the position and metadata gain fixed. The last floor quad is the
+    // object's filled core, or the single gain mark when dynamics are off.
+    for unit in [MeterReadout::Fast, MeterReadout::Momentary] {
+        stage.app.meter_readout = unit;
+        for dynamic in [true, false] {
+            stage.app.preferences.dynamic_footprints = dynamic;
+            let widths = [false, true].map(|nameplates| {
+                stage.app.preferences.level_nameplates = nameplates;
+                [0.01, 0.5].map(|level| {
+                    match unit {
+                        MeterReadout::Fast => stage.app.object_meters.level[0] = level,
+                        MeterReadout::Momentary => stage.app.object_meters.momentary[0] = level,
+                    }
+                    let frame = stage.draw(vec![]);
+                    assert_eq!(plates(&frame).len(), usize::from(nameplates));
+                    let mark = stage.app.scene_mesh.decal.last_chunk::<6>().unwrap();
+                    (mark[1].position[0] - mark[0].position[0]).abs()
+                })
+            });
+            assert_eq!(widths[0].map(f32::to_bits), widths[1].map(f32::to_bits));
+            let [quiet, loud] = widths[0];
+            assert!(quiet > 0.);
+            if dynamic {
+                assert!(loud > quiet);
+            } else {
+                assert_eq!(loud.to_bits(), quiet.to_bits());
+            }
+        }
+    }
 }
 
 /// Whoever looks down sees themselves, in the skin they chose. Level, there is

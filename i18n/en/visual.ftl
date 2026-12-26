@@ -5,8 +5,10 @@ visual-listener-avatar = Listener Avatar
 
 visual-element-labels = Element labels (IDs)
     .hint = Source channel names for channels, numbers for objects
-visual-object-loudness = Object loudness (LVL)
-    .hint = Measured levels above objects, in footprints and trails
+visual-dynamic-footprints = Dynamic footprints and trails (LVL)
+    .hint = Scale footprint cores and trail dots with the measured level
+visual-level-nameplates = Level nameplates
+    .hint = Show dBFS or LUFS-M readings above objects and LFE cabinets
 visual-fade-silent = Fade persistently silent objects
     .subtitle = They fade after about 2 s and return with the sound
 visual-meter-bank = Meter bank (side panel)

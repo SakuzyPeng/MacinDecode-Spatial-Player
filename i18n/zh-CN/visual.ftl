@@ -5,8 +5,10 @@ visual-listener-avatar = 听者形象
 
 visual-element-labels = 元素标签（ID）
     .hint = 声道音频显示源声道名称，空间对象显示编号
-visual-object-loudness = 对象响度（LVL）
-    .hint = 在对象上方、脚印和轨迹上显示测得的电平
+visual-dynamic-footprints = 动态足迹与轨迹（LVL）
+    .hint = 足迹内芯和轨迹点随电平缩放，外圈表示增益
+visual-level-nameplates = 电平铭牌
+    .hint = 在对象和低频箱上方显示 dBFS 或 LUFS-M 读数
 visual-fade-silent = 淡出持续静音的对象
     .subtitle = 静音约 2 秒后淡出，声音恢复时重新出现
 visual-meter-bank = 电平表（侧栏）

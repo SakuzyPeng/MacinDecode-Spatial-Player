@@ -246,13 +246,14 @@ MacinRender 路径的能量存在 `MetadataFrame` 里、**从 block 偏移 0 起
 `presence` 再决定它退多远——淡出开着就一路到零并跳过整块绘制，关着就停在那档暗色。
 所以"关掉淡出"恢复的是**对象**，不是让一块永远 `−∞` 的牌重新占满亮度。
 
-音频设置旁的 **Visual settings** 窗口统一提供编号、响度显示和持续静音淡出三个独立开关。
+**视觉与舞台** 中的 `dynamic_footprints` 控制 `LevelDisplay::Footprints`，沿用旧设置键 `object_loudness`，默认开启。
+`level_nameplates` 单独控制 `meter_paint::nameplates`，默认关闭。两者都直接读取 `AppPreferences`，与侧栏电平表和导出设置相互独立。
 `AppPreferences::fade_silent_objects` 默认开启，并沿用设置工作线程保存、恢复；旧设置缺少该字段时
 使用默认值。淡出和 Silent 计数仅受这个开关控制，不再依赖 `object_loudness`——
 `ObjectMeters::drawn_presence` 只收淡出开关，签名里根本没有响度开关。
 关闭淡出时传给场景的 `presence` 固定为 1，但测量和静音计时继续推进，重新开启时立即反映当前状态
 （`app::turning_the_fade_off_restores_presence_without_stopping_the_silence_clock`）。
-三个开关的持久化往返由 `app::library_integration::the_object_visual_switches_survive_a_restart` 钉住。
+`the_object_visual_switches_survive_a_restart` 验证各开关在重启后仍保留各自的选择。
 
 这个时钟**不在镜子里**：它依赖弹道和墙钟，是显示侧的状态，塞进音频侧构建的 `TrackingSummary`
 等于把 UI 计时器推回音频线程。场景上方那条统计条因此多出的"Silent"徽章也在 `app` 侧数，

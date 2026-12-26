@@ -3038,14 +3038,25 @@ fn the_object_visual_switches_survive_a_restart() {
     // below to mean that a value made the round trip rather than that a default
     // happened to agree with it.
     assert!(app.object_numbers_visible);
-    assert!(app.object_loudness_visible);
+    assert!(app.preferences.dynamic_footprints);
+    assert!(!app.preferences.level_nameplates);
     assert!(app.fade_silent_objects);
     assert!(!app.meter_bank_open);
     assert!(app.room_view_enabled);
     assert_eq!(app.meter_readout, crate::app::MeterReadout::Fast);
     app.room_view_enabled = false;
     app.object_numbers_visible = false;
-    app.object_loudness_visible = false;
+    app.shell.page = shell::Page::Settings;
+    app.settings_section = SettingsSection::Visual;
+    crate::theme::install(&context);
+    let _ = ui_frame(&mut app, &context, 0., vec![]);
+    let frame = ui_frame(&mut app, &context, 0.1, vec![]);
+    let names = visible_label(&frame, &tr::visual_level_nameplates()).center();
+    let footprints = visible_label(&frame, &tr::visual_dynamic_footprints()).center();
+    let _ = click_widget(&mut app, &context, names, 0.3);
+    assert!(app.preferences.dynamic_footprints && app.preferences.level_nameplates);
+    let _ = click_widget(&mut app, &context, footprints, 0.6);
+    assert!(!app.preferences.dynamic_footprints && app.preferences.level_nameplates);
     app.fade_silent_objects = false;
     app.meter_bank_open = true;
     app.meter_readout = crate::app::MeterReadout::Momentary;
@@ -3056,7 +3067,8 @@ fn the_object_visual_switches_survive_a_restart() {
     let (mut restored, context) = open(dir.path());
     settle(&mut restored, &context);
     assert!(!restored.object_numbers_visible);
-    assert!(!restored.object_loudness_visible);
+    assert!(!restored.preferences.dynamic_footprints);
+    assert!(restored.preferences.level_nameplates);
     assert!(!restored.fade_silent_objects);
     assert!(restored.meter_bank_open);
     assert!(!restored.room_view_enabled);
@@ -3519,25 +3531,28 @@ fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
                 .iter()
                 .any(|(text, ..)| text.contains('→') || text == "0: dBFS")
         );
-        let mut output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(900.0, 640.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.draw_scene(ui, Some(&frame), None),
-        );
-        output.textures_delta.clear();
-        assert_eq!(
-            painted_text(&output)
-                .iter()
-                .filter(|(text, ..)| text == expected)
-                .count(),
-            2,
-            "LFE and object nameplates must both use {readout:?}"
-        );
+        for visible in [true, false] {
+            app.preferences.level_nameplates = visible;
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 640.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw_scene(ui, Some(&frame), None),
+            );
+            output.textures_delta.clear();
+            assert_eq!(
+                painted_text(&output)
+                    .iter()
+                    .filter(|(text, ..)| text == expected)
+                    .count(),
+                if visible { 2 } else { 0 },
+                "LFE and object nameplates with {readout:?}, visible={visible}"
+            );
+        }
     }
 }
 

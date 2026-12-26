@@ -210,7 +210,6 @@ impl PlayerApp {
         self.muted = self.preferences.muted;
         self.camera = scene3d::camera::Camera::from_state(self.preferences.camera);
         self.object_numbers_visible = self.preferences.object_numbers;
-        self.object_loudness_visible = self.preferences.object_loudness;
         self.fade_silent_objects = self.preferences.fade_silent_objects;
         self.meter_bank_open = self.preferences.meter_bank;
         self.room_view_enabled = self.preferences.room_view;
@@ -923,7 +922,6 @@ impl PlayerApp {
         prefs.muted = self.muted;
         prefs.camera = self.stored_camera();
         prefs.object_numbers = self.object_numbers_visible;
-        prefs.object_loudness = self.object_loudness_visible;
         prefs.fade_silent_objects = self.fade_silent_objects;
         prefs.meter_bank = self.meter_bank_open;
         prefs.room_view = self.room_view_enabled;

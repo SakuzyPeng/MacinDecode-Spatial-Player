@@ -549,6 +549,8 @@ including LFE, after metadata gain and before master volume. LFE-only publicatio
 LFE exception: fast 30 ms dBFS with ballistics or unballistic 400 ms LUFS-M. These are individual
 channel diagnostics, not a programme loudness sum. Both modes retain their silence timers, peaks
 and trail readings. Keep the header free of range text and separate LFE unit labels.
+The stage reads `dynamic_footprints` (saved as `object_loudness`) for footprint cores and trail sizes.
+`level_nameplates` independently enables numeric plates and defaults to off. Export has its own controls.
 
 Each slot also carries a ring of `LOUDNESS_BINS` (40) × `LOUDNESS_BIN_MILLISECONDS` (10 ms) K-weighted
 energy bins — 400 ms, exactly the BS.1770 momentary window, so summing the ring *is* the standard's
@@ -564,7 +566,7 @@ on wall time, both of which live in `app::ObjectMeters`, and putting a display t
 the audio side builds would push UI state back onto the audio thread. `ObjectMeters::presence` turns
 it into one number — the cube uses it to recede and stops at `SILENT_PRESENCE_FLOOR`, and the
 nameplate multiplies it into `app::plate_alpha`, whose other half is the dim a plate steps back to
-the instant its readout turns to `-∞`. Whether it recedes at all is a third switch,
+the instant its readout turns to `-∞`. Whether it recedes at all is a separate switch,
 `fade_silent_objects`, independent of the loudness readout: `ObjectMeters::drawn_presence` takes
 that one and no other, and the silence clock keeps running while it is off so switching it back on
 finds each object where it is rather than restarting its hold. **The gain ring never fades**: an
