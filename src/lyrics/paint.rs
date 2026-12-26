@@ -1130,6 +1130,38 @@ mod tests {
     }
 
     #[test]
+    fn ttml_with_translation_and_syllable_times_matches_lrc_after_random_seeks() {
+        let documents = [
+            "[00:01]<00:01.250>左<00:02>转<00:03>\n[00:01]Turn left",
+            r#"<tt><body><p begin="1s" end="3s"><span begin="250ms" end="1s">左</span><span begin="1s" end="2s">转</span><span role="x-translation">Turn left</span></p></body></tt>"#,
+        ].map(|text| Arc::new(Assets {
+            lyrics: Some(LyricsDocument::parse(text.as_bytes()).unwrap()),
+            ..Default::default()
+        }));
+        let mut atlas = fonts::atlas();
+        for mode in [crate::lyrics::Mode::Subtitles, crate::lyrics::Mode::Page] {
+            let style = Style {
+                mode,
+                effect: Effect::Cut,
+                ..Style::default()
+            };
+            for ms in [2725, 1200, 1999, 2000, 1500, 3000] {
+                let [legacy, ttml] = documents.each_ref().map(|assets| {
+                    let mut frame = Frame::new(assets.clone(), style, Pose::of(style), ms, 0, 1.6);
+                    frame.lights[2] = 2.;
+                    let mut vertices = Vec::new();
+                    paint(&frame, [960., 600.], &mut atlas, &mut vertices);
+                    bytemuck::cast_slice::<_, u8>(&vertices).to_vec()
+                });
+                if ms < 3000 {
+                    assert!(!ttml.is_empty());
+                }
+                assert!(legacy == ttml, "{mode:?} at {ms} ms");
+            }
+        }
+    }
+
+    #[test]
     fn leading_rest_and_open_final_word_follow_their_onsets_after_seeks() {
         let assets = Arc::new(Assets {
             lyrics: LyricsDocument::parse("[00:01]<00:02>甲<00:03>乙".as_bytes()),

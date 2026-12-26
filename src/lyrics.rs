@@ -71,6 +71,14 @@ pub struct TimedSpan {
     pub end: i64,
 }
 
+#[derive(Clone, Copy)]
+enum WordEnds {
+    /// LRC boundaries also define the next onset. Reject a broken sequence.
+    Boundaries,
+    /// TTML intervals may extend into the next line of a duet.
+    Intervals,
+}
+
 #[derive(Debug, Default)]
 pub struct LyricLine {
     pub start: i64,
@@ -293,9 +301,9 @@ impl LyricsDocument {
         if parsed.is_empty() {
             return Self::from_lines(plain, false, 0);
         }
-        Self::merge(parsed, offset)
+        Self::merge(parsed, offset, WordEnds::Boundaries)
     }
-    fn merge(mut parsed: Vec<(bool, LyricLine)>, offset: i64) -> Option<Self> {
+    fn merge(mut parsed: Vec<(bool, LyricLine)>, offset: i64, words: WordEnds) -> Option<Self> {
         parsed.sort_by_key(|(tr, line)| (line.start, line.text.is_empty(), *tr));
         let mut lines: Vec<LyricLine> = Vec::new();
         for (_, line) in parsed {
@@ -332,10 +340,19 @@ impl LyricsDocument {
                 // but have no duration to interpolate over.
                 last.end = line.end.unwrap_or(last.start);
             }
-            if let Some(end) = line.end
-                && line.spans.iter().any(|s| s.end > end || s.start >= s.end)
-            {
-                line.spans.clear();
+            if let Some(end) = line.end {
+                match words {
+                    WordEnds::Intervals => line.spans.retain_mut(|s| {
+                        s.end = s.end.min(end);
+                        s.start < s.end
+                    }),
+                    WordEnds::Boundaries
+                        if line.spans.iter().any(|s| s.end > end || s.start >= s.end) =>
+                    {
+                        line.spans.clear();
+                    }
+                    WordEnds::Boundaries => {}
+                }
             }
         }
         Self::from_lines(lines, true, offset)

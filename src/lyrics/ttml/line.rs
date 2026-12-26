@@ -17,7 +17,11 @@ impl Text {
     fn push(&mut self, text: &str, preserve: bool) -> Result<Range<usize>, String> {
         // Indentation between individually wrapped CJK syllables is not
         // an authored word separator. A literal space between spans is.
-        if !preserve && text.contains('\n') && text.trim().is_empty() {
+        if !preserve
+            && text.contains('\n')
+            && text.trim().is_empty()
+            && !self.value.ends_with(|c: char| c.is_ascii_graphic())
+        {
             return Ok(self.count..self.count);
         }
         let mut start = None;
@@ -69,15 +73,18 @@ impl Paragraph {
             return Ok(());
         }
         if let Some((id, time)) = style.word {
-            if self.last_id == Some(id)
-                && let Some(last) = self.spans.last_mut()
+            let start = ms(time.start);
+            let end = time.end.map_or(i64::MAX, ms);
+            if let Some(last) = self.spans.last_mut()
+                && (self.last_id == Some(id)
+                    || (last.start == start && last.end == end && self.last_id.is_some()))
             {
                 last.chars.end = range.end;
             } else {
                 self.spans.push(TimedSpan {
                     chars: range,
-                    start: ms(time.start),
-                    end: time.end.map_or(i64::MAX, ms),
+                    start,
+                    end,
                 });
             }
             self.last_id = Some(id);
@@ -102,6 +109,7 @@ impl Paragraph {
             style.preserve = space == "preserve";
         }
         let mut children = Children::new(node, window)?;
+        let children_clock = clock.for_children(node, window);
         for child in node.children() {
             if child.is_text() {
                 self.text(style, child.text().unwrap_or_default())?;
@@ -113,7 +121,7 @@ impl Paragraph {
             match child.tag_name().name() {
                 "br" => self.text(style, " ")?,
                 "span" => {
-                    let time = children.next(child, clock)?;
+                    let time = children.next(child, children_clock)?;
                     if time.empty() {
                         children.advance(time.end);
                         continue;
@@ -173,7 +181,7 @@ pub(super) fn read(
     let mut next = end.map_or(i64::MAX, ms);
     for word in spans.iter_mut().rev() {
         word.end = word.end.min(next);
-        next = word.start;
+        next = next.min(word.start);
     }
     spans.retain(|s| s.end > s.start);
     let (text, translation) = if main.value.trim().is_empty() {
