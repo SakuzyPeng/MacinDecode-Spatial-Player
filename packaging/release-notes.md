@@ -1,71 +1,59 @@
 ## 简体中文
 
-**MacinDecode AC-4 Player 已更名为 MacinDecode Spatial Player。** v0.2.0 预览版新增 APAC 多声道播放和实验性 E-AC-3 / JOC 解码。戴上耳机就能试听内置参考监听室，也可以把三维场景和双耳音轨一起导出为视频。
+MacinDecode Spatial Player **v0.3.0** 新增曲库、可编辑的播放队列和中英文界面。你可以在舞台上跟着逐字歌词看声音对象移动，也可以从听者视角导出视频，保留原始空间音轨。
 
 ### 下载与升级
 
-在下方 **Assets** 中选择一个安装包。安装只针对当前用户，无需管理员权限。
+退出旧版，在下方 **Assets** 中选择一个安装包。应用安装在当前用户目录，无需管理员权限。
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows 11，Intel / AMD 64 位 | `MacinDecode-Spatial-Player-0.2.0-x86_64-pc-windows-msvc.msi` |
-| macOS 14 或更新版本，Apple 芯片 Mac | `MacinDecode-Spatial-Player-0.2.0-aarch64-apple-darwin.pkg` |
+| Windows 11，Intel / AMD 64 位 | `MacinDecode-Spatial-Player-0.3.0-x86_64-pc-windows-msvc.msi` |
+| macOS 14 或更新版本，Apple 芯片 Mac | `MacinDecode-Spatial-Player-0.3.0-aarch64-apple-darwin.pkg` |
 
-**从 v0.1.2 或更早版本升级时，请先退出旧版。** 首次使用默认数据目录启动时，如果新版目录尚不存在，播放器会复制旧版的播放列表、续播位置、设置、SOFA、耳机补偿配置和皮肤。旧目录会保留作备份。
+Windows 可直接运行 MSI 升级。Mac 版安装到 `~/Applications`。两个安装包均未正式签名，系统可能提示无法验证开发者。
 
-- **Windows** 直接运行 MSI 即可替换旧版。
-- **macOS** 请从 `~/Applications` 启动新版。旧应用会保留，系统可能重新询问蓝牙和运动传感器权限。
-
-两个预览版安装包均未正式签名，系统可能提示无法验证开发者。随附的 `.sha256` 和 `.json` 分别用于校验安装包和查看构建信息。
+**曲库升级**会保留播放列表和设置。首次打开旧版 v1 数据库时，播放器先创建备份，再升级到 v2。可在 **播放列表 → 管理播放列表 → v1 备份** 查看备份文件名。若需回退，请先阅读[恢复说明](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.3.0/docs/PLAYLISTS.md#数据库版本)。
 
 ### 本次更新
 
-- **AC-4** 新增立体声、5.1 和 5.1.4 原生声道床及 IMS 兼容双声道播放。**APAC** 支持从单声道到 22.2 的离散布局和按帧跳转。场景与电平表显示源声道名称。
-- **E-AC-3 / JOC 实验性播放**使用第三方解码器 OpenJOC，支持普通声道和符合条件的 48 kHz JOC 对象。若首个访问单元无法绑定 JOC 对象，整轨使用 I0 兼容声道。可在 **Details…** 查看实际模式、回退原因及放宽对象绑定检查的提示。
-- **系统空间音频**按离散源布局输出，对象节目可选 SAF VBAP 或 Triple Balance。**软件双耳**新增 Room 渲染器，内置 48 kHz 参考监听室，支持导入房间包、调节早反射与后期混响，并自动适配房间采样率。耳机补偿可为左右耳分别选择配置。
-- **头部追踪**支持 PoseBridge 蓝牙和 USB 设备、安装方向检查与磁力计校准。软件双耳和 Windows 对象直通均可在场景右上方点击 **Recenter** 回正，按 `H` 暂停或恢复跟随。
-- **响度归一化**默认关闭。选择 **等待** 可等整曲测量完成后播放，选择 **快速** 可立即播放并在结果就绪后平滑调整。目标为 −18 LUFS，测量结果按曲目和输出配置保存。可在 **管理播放列表 → 测量响度** 批量测量。
-- 点击 **导出** 可选择片段、运镜和叠层，导出 MP4 · HEVC Main 10（Rec.709 SDR）。可选 AAC、ALAC、FLAC 双耳音轨或仅导出画面。请保持导出窗口打开，关闭窗口会取消任务。
+- **曲库与队列**　按专辑、艺人或歌曲浏览，搜索、收藏并编辑曲目信息。编辑只保存在曲库里，音频文件保持原样。右键选择 **下一首播放**，或在队列中拖动排序。
+- **舞台与歌词**　点击 **歌词** 切换字幕、双行屏、歌词墙或独立歌词页，调整逐字高亮、译文和校时。双语显示时，译文字号最多为同一句原文实际字号的 75%。点击 **电平** 查看各对象和声道的读数。
+- **聆听与控制**　新增听者视角、OSC `/ypr` 头部追踪和 Room 虚拟扬声器。可自定义快捷键，也能用耳机或系统媒体按键控制播放。界面语言可在 **设置 → 语言** 中切换。
+- **视频导出**　新增 MP4 · HEVC Main 10 的 Dolby Vision 8.4（HLG）和 MOV · ProRes 422 的 SDR / HLG 选项。导出完整曲目时，可直接封装原始空间音轨，或同时保留双耳和原始两条音轨。片段和内置演示支持双耳或纯视频。
+- **实验性 E-AC-3 / JOC 播放**　更新到 OpenJOC 0.23.0。若首个访问单元的对象无法绑定，整轨仍使用 I0 兼容声道播放，通常为 5.1。若 OpenJOC 拒绝载体配置，**舞台 → 码流 → 复制报告** 会提供六项新增诊断信息，帮助定位原因。
 
-### 使用提示
+`.sha256` 用于校验安装包，`.json` 记录构建和测试信息，`gpac-*-source.zip` 提供随包 GPAC 组件的源码和构建说明。
 
-没有素材时可先点 **Demo**。Windows 对象直通需要在系统中启用空间声音，普通耳机可直接选择 **Software binaural**。APAC HOA 暂不支持。视频导出需要可用的 HEVC Main 10 硬件编码器，或带 10-bit `libx265` 的外部 FFmpeg。Dolby Vision 和 ProRes 尚未开放。
-
-[中文上手说明](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.2.0/README.md) · [用户手册](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.2.0/docs/MANUAL.md) · [相对 v0.1.2 的完整变更](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/compare/v0.1.2...v0.2.0) · [反馈问题](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/issues)
+[快速上手](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.3.0/README.md) · [用户手册](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.3.0/docs/MANUAL.md) · [相对 v0.2.0 的完整变更](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/compare/v0.2.0...v0.3.0) · [反馈问题](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/issues)
 
 ---
 
 ## English
 
-**MacinDecode AC-4 Player is now MacinDecode Spatial Player.** The v0.2.0 preview adds multichannel APAC playback and experimental E-AC-3 / JOC decoding. You can listen in a virtual reference room over headphones and export the 3D scene as a video with a binaural soundtrack.
+MacinDecode Spatial Player **v0.3.0** adds a music library, an editable play queue and a choice of English or Simplified Chinese. Follow timed lyrics as objects move across the stage, or export a video from the listener’s point of view with the original spatial soundtrack.
 
 ### Download and upgrade
 
-Choose one installer under **Assets** below. Both install for the current user without administrator privileges.
+Quit the old player and choose one installer under **Assets** below. Both install for the current user without administrator privileges.
 
 | Platform | Installer |
 | --- | --- |
-| Windows 11 on 64-bit Intel or AMD | `MacinDecode-Spatial-Player-0.2.0-x86_64-pc-windows-msvc.msi` |
-| macOS 14 or later on Apple silicon | `MacinDecode-Spatial-Player-0.2.0-aarch64-apple-darwin.pkg` |
+| Windows 11 on 64-bit Intel or AMD | `MacinDecode-Spatial-Player-0.3.0-x86_64-pc-windows-msvc.msi` |
+| macOS 14 or later on Apple silicon | `MacinDecode-Spatial-Player-0.3.0-aarch64-apple-darwin.pkg` |
 
-**Quit the old player before upgrading from v0.1.2 or earlier.** On first launch with default storage, if the new data folder does not yet exist, the player copies your playlists, playback position, settings, SOFA files, headphone profiles and skins. It keeps the old folder as a backup.
+Run the MSI to upgrade on Windows. The Mac app installs in `~/Applications`. Both installers are unsigned, so your system may warn that it cannot verify the developer.
 
-- **Windows** users can run the MSI to replace the old player.
-- **macOS** users should open the new app in `~/Applications`. The old app stays in place. macOS may ask for Bluetooth and motion permissions again.
-
-Both preview installers are unsigned. Your system may warn that it cannot verify the developer. The accompanying `.sha256` files let you verify the downloads, and the `.json` files contain build details.
+**Library upgrade.** The player keeps your playlists and settings. When it first opens a v1 database, it makes a backup before upgrading to v2. Find the file name under **Playlists → Manage playlists → v1 backup**. Read the [restore instructions](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.3.0/README.en.md#faq) before returning to an older version.
 
 ### What’s new
 
-- **Playback and inspection** now cover native AC-4 stereo, 5.1 and 5.1.4 beds and the IMS compatible stereo mix. APAC supports discrete layouts from mono to 22.2 with frame-exact seeking. The scene and meters show source channel names.
-- **Experimental E-AC-3 / JOC playback** uses the third-party OpenJOC decoder for channel audio and supported 48 kHz JOC objects. If the first access unit cannot bind objects, the whole track plays the I0 compatibility channels. **Details…** shows the active mode, any fallback reason and notices about relaxed object binding.
-- **Speakers and headphones** gain new rendering options. System spatial audio follows discrete source layouts and offers SAF VBAP or Triple Balance for objects. The new **Room** binaural renderer includes a 48 kHz reference room. Import room packages, adjust early reflections and late reverb, and let the player resample to the room’s native rate. Headphone compensation now supports separate profiles for each ear.
-- **Head tracking** supports PoseBridge over Bluetooth and USB, with mounting checks and magnetometer calibration. In software binaural and Windows object passthrough modes, click **Recenter** above the scene to reset your listening direction. Press `H` to hold or resume tracking.
-- **Loudness normalization** is off by default. Choose **Wait** to measure the track before playback or **Fast** to start immediately and fade in the gain when ready. The player targets −18 LUFS and saves measurements per track and output configuration. Use **Manage playlists → Measure loudness** to measure a playlist in advance.
-- **Video export** lets you choose a clip, camera motion and overlays under **Export**. Export MP4 · HEVC Main 10 in Rec.709 SDR with binaural AAC, ALAC or FLAC audio, or choose video only. Keep the export window open until it finishes. Closing it cancels the job.
+- **Library and queue.** Browse albums, artists and songs, search across the library, save favourites and edit track details. Edits stay in the library and leave your audio files untouched. Right-click a track to **Play next** or drag to reorder the queue.
+- **Stage and lyrics.** Click **Lyrics** to choose subtitles, a two-line screen, a lyric wall or a full page. Adjust word highlighting, translations and timing. In bilingual layouts, translations use at most 75% of the fitted size of the original line. Click **Meters** to see object and channel levels.
+- **Listening and controls.** Try the listener’s **POV**, OSC `/ypr` head tracking and virtual speakers in the Room renderer. Customize keyboard shortcuts or use headset and system media controls. Switch languages under **Settings → Language**.
+- **Video export.** MP4 with HEVC Main 10 now supports Dolby Vision 8.4 (HLG). MOV with ProRes 422 supports SDR and HLG. Full tracks can keep the original spatial audio or include both binaural and original tracks. Clips and the built-in demo support binaural audio or video only.
+- **Experimental E-AC-3 / JOC playback.** Updated to OpenJOC 0.23.0. If objects cannot be bound in the first access unit, the player still uses the I0 compatibility channels, usually 5.1, for the whole track. When OpenJOC rejects the carrier profile, **Stage → Stream → Copy report** includes six new diagnostic fields to help identify the cause.
 
-### Before you start
+The `.sha256` files verify the installers, the `.json` files record build and test details, and `gpac-*-source.zip` contains the source and build instructions for the bundled GPAC component.
 
-Try **Demo** if you have no files handy. Windows object passthrough requires spatial sound to be enabled in Windows. **Software binaural** works with ordinary headphones. APAC HOA playback remains unsupported. Video export requires an available HEVC Main 10 hardware encoder or an external FFmpeg with 10-bit `libx265`. Dolby Vision and ProRes are not yet available.
-
-[English quickstart](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.2.0/README.en.md) · [User manual](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.2.0/docs/MANUAL.en.md) · [Full changelog since v0.1.2](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/compare/v0.1.2...v0.2.0) · [Report an issue](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/issues)
+[Quickstart](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.3.0/README.en.md) · [User manual](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/blob/v0.3.0/docs/MANUAL.en.md) · [Full changelog since v0.2.0](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/compare/v0.2.0...v0.3.0) · [Report an issue](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/issues)

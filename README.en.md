@@ -128,7 +128,7 @@ Updates preserve playlists, settings, and imported SOFA files.
   `MacinDecode AC-4 Player.app` is not removed for you; move it to the Bin. Because the app identifier
   changed, macOS asks again for Bluetooth and motion permissions.
 
-Preview installers are not formally signed, so your system may say it cannot verify the developer.
+The installers are unsigned, so your system may say it cannot verify the developer.
 Make sure you downloaded them from this repository's release page. You only need the `.msi` or `.pkg`;
 the checksum and build information attachments do not need to be installed. You can also
 [build from source](#building-from-source).
