@@ -2601,7 +2601,7 @@ dependencies = [
 
 [[package]]
 name = "macindecode-spatial-player"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "apac-container",
  "apac-core",
