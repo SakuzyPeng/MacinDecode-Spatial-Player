@@ -510,23 +510,22 @@ decide.
 Click **POV** in the toolbar and the camera flies into the listener's head, to look out from where they are.
 Any other view flies back out, with the projection and zoom as you left them.
 
-**You see a thing where you hear it.** What sounds on the left is on the left of the picture, and what sounds
+**With the camera aligned to your head, you see each object where you hear it.** What sounds on the left is on the left of the picture, and what sounds
 high up is high up: the ordinary box draws heights at half their size, but in here objects stand at the
 directions the renderer really uses. [The room view](#the-room-view) places them where they sound to begin
 with. Inside it all six surfaces are there, with the lyrics and the cover on the front wall straight ahead.
 
-**Dragging the picture turns your head, and the sound turns with it.** It does what dragging the indicator in
-the toolbar does: the source becomes Manual, and you stay facing where you let go. The arrow keys, `R` and
-**Recenter** work as before. Double-click an empty part of the scene, or click **POV** once more, to face the
-front as `R` does. A head-locked object now stays put in the picture, because it stays put in your ears.
+**Drag to adjust the view.** The adjustment stays when you let go. Double-click an empty part of the scene
+or click **POV** again to reset the camera.
 
-Where the orientation is not the player's to set, a drag is only a glance. Let go and you face front again:
-
-- **The source is AirPods, PoseBridge or OSC.** Your real head turns, the screen does not, and neither does
-  anything you hear. A picture that turned as well would move everything twice, so it keeps facing front.
-  Press `H` to hold the orientation, and the picture turns to where it was held.
-- **System spatial audio,** and builds that only preview the scene. There the system decides, or there is
-  nothing to hear.
+- **PoseBridge, OSC, AirPods or Automatic with tracking active.** The view follows you as you turn, look down
+  or tilt your head. Dragging adjusts the camera's yaw and pitch. The next head movement starts from that
+  angle, while the sound keeps following the sensor. Reset the camera to align it with your head without
+  changing the sound. Holding and resuming with `H` preserves the offset. Press `R` or **Recenter** to set the
+  sensor's forward direction and clear the offset. Leaving POV or changing sources also clears the offset.
+- **Manual, fixed or Automatic without tracking.** When the player controls your orientation, dragging selects
+  Manual and turns the view and sound together. Both stay where you release them and reset together.
+- **System spatial audio or preview only.** Dragging moves just the camera. Reset it to face forward.
 
 **Look down to see yourself.** Your body, arms and legs wear the [skin](#listener-skins) you chose. When you sit,
 you can see the chair too. Your body stays hidden when you look straight ahead and fades in between 10° and 25°
@@ -1109,10 +1108,10 @@ this program's. These are the defaults, which you can [change](#keyboard-shortcu
 | `←` `→` | Turn 5°, or 1° with `Shift` |
 | `↑` `↓` | Look up or down 5°, or 1° with `Shift`, bounded at ±85° |
 
-Arrow keys and dragging both select Manual, which is how you take the orientation back from AirPods.
-With OSC or PoseBridge selected, arrow keys and dragging have no effect. Press `R` or double-click the indicator
+Arrow keys and dragging the indicator both select Manual, which is how you take the orientation back from AirPods.
+With OSC or PoseBridge selected, these controls have no effect. Press `R` or double-click the indicator
 in the stage toolbar to reset the sensor's reference orientation. There is no key for roll.
-Dragging the picture in [the listener's view](#the-listeners-view) turns the head too, but does not take over from AirPods while they track.
+During tracking, dragging the scene in [the listener's view](#the-listeners-view) adjusts only the camera and keeps the selected source.
 
 Hold lasts only for the current session and does not change the saved orientation source. The status
 reads `Orientation held · H to resume`; the sensor keeps sampling, and resuming uses the same recenter

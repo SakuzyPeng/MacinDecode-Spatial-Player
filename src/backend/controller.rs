@@ -518,6 +518,11 @@ impl SpatialOutputController {
     pub fn head_snapshot(&self) -> HeadSnapshot {
         self.head.snapshot()
     }
+    /// Manual input is immediate, even when the renderer is still catching up.
+    pub fn manual_heading(&self) -> Option<[f32; 3]> {
+        (self.settings.head_source == crate::head_tracking::HeadSource::Manual)
+            .then(|| self.head.manual_target().euler())
+    }
     pub fn manual_head(&mut self, pose: [f32; 3]) {
         self.settings.head_source = crate::head_tracking::HeadSource::Manual;
         self.head.manual(pose);

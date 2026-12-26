@@ -921,7 +921,7 @@ impl PlayerApp {
         }
         prefs.volume = self.volume;
         prefs.muted = self.muted;
-        prefs.camera = self.camera.state();
+        prefs.camera = self.stored_camera();
         prefs.object_numbers = self.object_numbers_visible;
         prefs.object_loudness = self.object_loudness_visible;
         prefs.fade_silent_objects = self.fade_silent_objects;

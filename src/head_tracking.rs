@@ -638,6 +638,15 @@ impl HeadTracker {
     pub fn snapshot(&self) -> HeadSnapshot {
         self.mirror.snapshot()
     }
+    /// The UI can release a drag or start another turn before the worker
+    /// publishes its next smoothed pose. Continue from the last request.
+    pub fn manual_target(&self) -> Quaternion {
+        let desired = self
+            .desired
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        desired.held_pose.unwrap_or(desired.manual)
+    }
     pub fn configure(&self, source: HeadSource, enabled: bool, system: bool, osc: OscSettings) {
         #[cfg(posebridge_input)]
         if source != HeadSource::PoseBridge || !enabled {

@@ -1,22 +1,13 @@
-//! The stage seen out of the listener's own head: which way it looks, what
-//! dragging it does, and the plan of what is beside and behind.
-//!
-//! The picture shows a thing where it is heard, so the two turn together. Which
-//! way that works depends on who holds the head:
-//!
-//! - **This program does.** Dragging the picture turns the listener, exactly
-//!   like the puck in the toolbar, and the renderer turns the sound with them.
-//! - **A sensor does.** The real head turns in front of a screen that stays put,
-//!   and so does everything it hears. The picture stays put with them: turning
-//!   it as well would move each thing twice.
-//! - **The system does, or nothing can.** What is ahead is ahead.
-//!
-//! In the last two a drag is a glance to the side. It ends with the drag, so
-//! the picture is never left showing something elsewhere than it sounds.
+//! The stage seen out of the listener's head. A sensor supplies one pose
+//! per frame for the camera and head-locked objects. Dragging adds a camera
+//! offset without changing the sensor reference or the sound. With manual
+//! control a drag turns the listener too. With system audio or no output,
+//! only the camera can turn.
 use std::time::{Duration, Instant};
 
 use super::{PlayerApp, Stroke, egui, head_puck, scene3d, theme};
 use crate::head_tracking::{Confidence, HeadSource, HeadStatus, Quaternion};
+use crate::i18n::tr;
 use eframe::egui::{Rect, Shape, pos2, vec2};
 use scene3d::{
     camera::{Camera, angle_delta},
@@ -24,8 +15,8 @@ use scene3d::{
     switch::InRoom,
 };
 
-/// How quickly the picture follows a heading it is not being dragged to: a
-/// key's step, a recentre, or the way back from a glance.
+/// Ease a step from the keys or a manual recentre. Live tracking already
+/// has the smoothing chosen for the sensor.
 const FOLLOW_SECONDS: f32 = 0.06;
 /// Away for longer than this, the picture is simply where it belongs.
 const STALE_SECONDS: f32 = 0.5;
@@ -42,9 +33,12 @@ const PLAN_SHARE: f32 = 0.24;
 /// The listener view's own state, gone as soon as the view is left.
 #[derive(Debug, Default)]
 pub(super) struct ListenerView {
-    /// The yaw, pitch and roll the picture shows.
+    /// A camera adjustment belongs to one sensor and one visit to POV.
+    sensor: Option<HeadSource>,
+    offset: [f32; 2],
+    /// The yaw, pitch and roll of a manually controlled listener.
     shown: Option<[f32; 3]>,
-    /// When it last did.
+    /// Time of the last manual adjustment or easing step.
     at: Option<Instant>,
     /// The head was told to turn, and the pose is still on its way.
     settling: Option<Instant>,
@@ -53,6 +47,31 @@ pub(super) struct ListenerView {
 impl ListenerView {
     pub fn settle(&mut self) {
         self.settling = Some(Instant::now() + SETTLE);
+    }
+
+    pub fn align(&mut self) {
+        self.offset = [0.; 2];
+    }
+
+    /// Keep the offset in yaw and pitch. Roll always comes from the tracker.
+    /// Only accumulate the part of a drag the pitch limits actually allow.
+    fn tracked(&mut self, source: HeadSource, head: [f32; 3], by: [f32; 2]) -> [f32; 3] {
+        if self.sensor != Some(source) {
+            *self = Self {
+                sensor: Some(source),
+                ..Self::default()
+            };
+        }
+        let shown = head_puck::turn(head, self.offset);
+        if by[0] == 0. && by[1] == 0. {
+            return shown;
+        }
+        let turned = head_puck::turn(shown, by);
+        self.offset[0] = angle_delta(head[0], turned[0]);
+        if by[1] != 0. {
+            self.offset[1] = turned[1] - head[1];
+        }
+        turned
     }
 
     /// Whether the picture is still moving to where it belongs.
@@ -86,65 +105,115 @@ fn follow(from: [f32; 3], to: [f32; 3], share: f32) -> [f32; 3] {
 }
 
 impl PlayerApp {
-    /// Where the listener faces as far as the picture is concerned, and
-    /// whether dragging it turns them.
-    pub(super) fn listener_heading(&self) -> ([f32; 3], bool) {
-        let head = self.output.head_snapshot();
+    /// Automatic can acquire `AirPods` after entering POV. Keep the same
+    /// reference through a hold or a gap in the sample stream.
+    fn listener_sensor(&self, status: HeadStatus) -> Option<HeadSource> {
         let source = self.output.settings().head_source;
-        let sensor = head.status.confidence() == Confidence::Tracking
-            || matches!(
-                source,
-                HeadSource::AirPods | HeadSource::PoseBridge | HeadSource::Osc
-            );
-        // A held pose no longer follows the real head, so it is one more
-        // heading this program keeps the listener at.
-        let ahead = sensor && head.status != HeadStatus::Held;
-        (
-            if ahead { [0.0; 3] } else { head.pose.euler() },
-            self.owns_head_orientation() && !sensor,
-        )
-    }
-
-    /// The head pose the stage draws by. While the picture turns the head, that
-    /// is the one the picture shows: the tracker reaches it some frames later,
-    /// and what is locked to the head would trail behind the view until then.
-    pub(super) fn stage_pose(&self) -> Quaternion {
-        match self.listener_view.shown {
-            Some(shown) if self.camera.is_listener() && self.listener_heading().1 => {
-                Quaternion::from_euler(shown)
+        match source {
+            HeadSource::AirPods | HeadSource::PoseBridge | HeadSource::Osc => Some(source),
+            HeadSource::Automatic
+                if status.confidence() == Confidence::Tracking
+                    || self.listener_view.sensor == Some(source) =>
+            {
+                Some(source)
             }
-            _ => self.output.head_snapshot().pose,
+            _ => None,
         }
     }
 
-    /// Turn the listener, or glance aside where their head is not ours to turn.
-    pub(super) fn drive_listener(&mut self, ui: &egui::Ui, response: &egui::Response) {
-        let (heading, turns) = self.listener_heading();
+    pub(super) fn listener_hint(&self) -> String {
+        if !self.owns_head_orientation() {
+            tr::camera_listener_hint_view()
+        } else if self
+            .listener_sensor(self.output.head_snapshot().status)
+            .is_some()
+        {
+            tr::camera_listener_hint_tracking()
+        } else {
+            tr::camera_listener_hint_turns()
+        }
+    }
+
+    /// Live samples must not keep resetting the preference save timer.
+    /// Keep the preset and field of view. Only a camera independent of the
+    /// renderer needs its own angles on disk. Manual head angles already
+    /// have a preference of their own.
+    pub(super) fn stored_camera(&self) -> scene3d::camera::CameraState {
+        let mut camera = self.camera;
+        if self.owns_head_orientation() || self.listener_view.sensor.is_some() {
+            camera.look([0.; 3]);
+        }
+        camera.state()
+    }
+
+    /// Return the pose that places head-locked sources. A camera-only drag
+    /// must not turn those sources or reach the audio controller.
+    pub(super) fn drive_listener(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+    ) -> Quaternion {
+        let head = self.output.head_snapshot();
+        let delta = response.drag_delta();
+        let by = self.camera.listener_turn(delta, response.rect.size());
+        if !self.owns_head_orientation() {
+            if self.listener_view.sensor.is_some() {
+                self.camera.look([0.; 3]);
+            }
+            self.listener_view = ListenerView::default();
+            if delta != egui::Vec2::ZERO {
+                let shown = self.camera.listener_pose().unwrap_or_default();
+                self.camera.look(head_puck::turn(shown, by));
+            }
+            return head.pose;
+        }
+        if let Some(source) = self.listener_sensor(head.status) {
+            let shown = self.listener_view.tracked(source, head.pose.euler(), by);
+            self.camera.look(shown);
+            // Follow the sensor even while paused. A stale feed may resume
+            // before the next ordinary idle repaint.
+            match head.status.confidence() {
+                Confidence::Tracking => ui.ctx().request_repaint_after(Duration::from_millis(16)),
+                Confidence::Degraded => ui.ctx().request_repaint_after(Duration::from_millis(100)),
+                Confidence::Held => {}
+            }
+            return head.pose;
+        }
+
+        if self.listener_view.sensor.is_some() {
+            self.listener_view = ListenerView::default();
+        }
+        let heading = self
+            .output
+            .manual_heading()
+            .unwrap_or_else(|| head.pose.euler());
         let now = Instant::now();
-        if response.dragged() {
-            let turned = head_puck::turn(
-                self.listener_view.shown.unwrap_or(heading),
-                self.camera
-                    .listener_turn(response.drag_delta(), response.rect.size()),
-            );
+        if delta != egui::Vec2::ZERO {
+            let turned = head_puck::turn(self.listener_view.shown.unwrap_or(heading), by);
             self.listener_view.shown = Some(turned);
             self.listener_view.at = Some(now);
-            if turns && response.drag_delta() != egui::Vec2::ZERO {
-                self.apply_head_command(head_puck::Command::Turn(turned), ui.ctx());
-            }
+            self.apply_head_command(head_puck::Command::Turn(turned), ui.ctx());
         } else if self.listener_view.follow(heading, now) {
             ui.ctx().request_repaint();
         }
-        self.camera
-            .look(self.listener_view.shown.unwrap_or(heading));
+        let shown = self.listener_view.shown.unwrap_or(heading);
+        self.camera.look(shown);
+        Quaternion::from_euler(shown)
     }
 
-    /// Face the front again: where a glance goes back to by itself, and where a
-    /// press on the view that is already open goes.
-    pub(super) fn face_front(&mut self, context: &egui::Context) {
-        if self.owns_head_orientation() {
+    /// A double-click or a second press on POV realigns the view. Only
+    /// the explicit head recenter command changes a sensor's reference.
+    pub(super) fn reset_listener_view(&mut self, context: &egui::Context) {
+        let head = self.output.head_snapshot();
+        if !self.owns_head_orientation() {
+            self.camera.look([0.; 3]);
+        } else if self.listener_sensor(head.status).is_some() {
+            self.listener_view.align();
+            self.camera.look(head.pose.euler());
+        } else {
             self.apply_head_command(head_puck::Command::Recenter, context);
         }
+        context.request_repaint();
     }
 }
 
@@ -272,6 +341,31 @@ pub(super) fn beside_plan(canvas: Rect, stage: Rect, camera: &Camera) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tracked_drag_wraps_across_the_back_and_only_adds_the_available_pitch() {
+        let mut view = ListenerView::default();
+        let sensor = HeadSource::PoseBridge;
+        let check = |got, wanted| assert!(away(got, wanted) < 0.001, "{got:?} vs {wanted:?}");
+        check(
+            view.tracked(sensor, [175., 80., 15.], [12., 20.]),
+            [-173., 85., 15.],
+        );
+        check(
+            view.tracked(sensor, [-179., 65., -10.], [0.; 2]),
+            [-167., 70., -10.],
+        );
+        view.align();
+        check(
+            view.tracked(sensor, [42., -3., 4.], [0.; 2]),
+            [42., -3., 4.],
+        );
+        view.tracked(sensor, [0.; 3], [120., -45.]);
+        check(
+            view.tracked(HeadSource::AirPods, [8., 5., 1.], [0.; 2]),
+            [8., 5., 1.],
+        );
+    }
 
     #[test]
     fn a_narrow_room_keeps_the_object_inside_the_plan() {

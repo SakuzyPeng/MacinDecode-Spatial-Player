@@ -2065,6 +2065,7 @@ impl PlayerApp {
     /// it. For OSC and `PoseBridge`, change the sensor reference and keep the
     /// manual angles the listener entered before connecting.
     fn recenter_listener(&mut self) {
+        self.listener_view.align();
         self.output.recenter_head();
         if !self.output.settings().head_source.sensor_controlled() {
             self.preferences.manual_head = [0.0; 3];
@@ -3246,13 +3247,13 @@ impl PlayerApp {
             ui.id().with("object-camera"),
             egui::Sense::click_and_drag(),
         );
-        if !page {
-            self.drive_camera(ui, &camera_response);
-        }
-        // Only now: a drag in the listener's view has just turned the head, and
-        // whatever is locked to it turns in the same frame.
+        // Use the same sample for the camera, figure and head-locked objects.
+        let pose = if page {
+            self.output.head_snapshot().pose
+        } else {
+            self.drive_camera(ui, &camera_response)
+        };
         let now = Instant::now();
-        let pose = self.stage_pose();
         let room_view = self.room_switch.follow(target_room, pose, now);
         if self.room_switch.moving(now) {
             ui.ctx().request_repaint();
@@ -3351,7 +3352,7 @@ impl PlayerApp {
             .zip(camera_response.interact_pointer_pos())
             .is_some_and(|(f, at)| f.hit(at, canvas).is_some());
         if !page && self.camera.is_listener() && camera_response.double_clicked() && !on_display {
-            self.face_front(ui.ctx());
+            self.reset_listener_view(ui.ctx());
         }
         if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
             if page {
@@ -3566,13 +3567,18 @@ impl PlayerApp {
 
     /// Orbit and pan. Every angle stays reachable — this is an inspection
     /// tool, and a single fixed viewpoint leaves object positions ambiguous.
-    fn drive_camera(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    fn drive_camera(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+    ) -> crate::head_tracking::Quaternion {
         let viewport_height = response.rect.height();
-        if self.camera.is_listener() {
-            self.drive_listener(ui, response);
+        let pose = if self.camera.is_listener() {
+            self.drive_listener(ui, response)
         } else {
             self.listener_view = listener_view::ListenerView::default();
-        }
+            self.output.head_snapshot().pose
+        };
         if response.dragged() && !self.camera.is_listener() {
             self.camera.cancel_animation();
             let delta = response.drag_delta();
@@ -3586,6 +3592,7 @@ impl PlayerApp {
         if self.camera.advance(delta_seconds) {
             ui.ctx().request_repaint();
         }
+        pose
     }
 
     fn zoom_camera(
@@ -3759,18 +3766,10 @@ impl PlayerApp {
         }
         if inside && self.camera.is_listener() {
             // Like any preset, one more press goes back to where it starts.
-            self.face_front(context);
+            self.reset_listener_view(context);
         } else if inside != self.camera.is_listener() && lyric_ui::reduced(context) {
             // The eye flies in and out. Not for someone who asked for less.
             self.camera.advance(1.0);
-        }
-    }
-
-    fn listener_hint(&self) -> String {
-        if self.listener_heading().1 {
-            tr::camera_listener_hint_turns()
-        } else {
-            tr::camera_listener_hint_glance()
         }
     }
 

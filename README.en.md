@@ -157,8 +157,8 @@ use **Manage playlists → Measure loudness**. [How the first scan and playback 
 Drag in the 3D scene on the **stage** to orbit. The view stays where you release it.
 Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene toolbar
 for a preset view or `RESET` to restore the default view; `ORTHO` / `PERSP` switches the projection. Where the
-toolbar has no room, they are in the **...** menu. `POV` looks out from where the listener is: you see a thing where
-you hear it, and dragging the picture turns your head and the sound with it.
+toolbar has no room, they are in the **...** menu. In `POV`, the camera follows your head during tracking.
+Drag to adjust just the view. In Manual, dragging turns the view and sound together. Both stay where you let go.
 [The listener's view](docs/MANUAL.en.md#the-listeners-view)
 The scene draws at most 22 objects at once and says at the bottom left how many it left out.
 

@@ -308,10 +308,11 @@ when other music is played (`docs/PLAYLISTS.md`, 播放队列).
 where one direction and one scale hold for the whole scene. Code under `scene3d` must therefore ask `ViewContext`
 for a point's `toward_eye` and `units_per_point_at` instead of reading `direction` and `world_units_per_point`, and
 ask `Camera::faces` before projecting a point. With no `ViewContext::eye` the output is bit for bit what it was before
-there was such a view. The picture shows a thing where it is heard: `scene::object_position` gives up the box's low
-ceiling by `Camera::entered`, and `app::listener_view` decides which way it looks. A drag turns the listener, and the
-sound with them, only where this program holds the head; under a sensor or the system spatializer the picture faces
-front and a drag is a glance that ends with it. Looking down shows the listener's own body (`scene3d::own_body`): it goes
+there was such a view. `scene::object_position` gives up the box's low ceiling by `Camera::entered`, and
+`app::listener_view` decides which way the camera looks. The camera follows a sensor's published pose. A drag adds
+a view-only offset until the view is reset, the source changes or POV closes. Audio and head-locked objects keep
+using the sensor pose. In Manual a drag turns the view and sound together. System spatial audio allows a camera-only
+turn. All three keep the adjustment on release. Looking down shows the listener's own body (`scene3d::own_body`). It goes
 back by half a head, because the eye is at the ears and must not move, and a level view stays clear of it. An exported
 binaural track turns with this camera too (`offline::Binaural::facing`), block by block, except under a full lyrics or
 album page: that replaces the scene, and the listener faces front (`composition::Stage::listener_visible`).

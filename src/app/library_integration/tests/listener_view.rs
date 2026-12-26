@@ -112,6 +112,19 @@ impl Stage {
         }
     }
 
+    #[cfg(macinrender_output)]
+    fn tap(&mut self, key: egui::Key) {
+        for pressed in [true, false] {
+            self.draw(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
     fn look(&self) -> [f32; 2] {
         let camera = &self.app.camera;
         [camera.azimuth_degrees(), camera.elevation_degrees()]
@@ -127,6 +140,7 @@ impl Stage {
     }
 
     /// The pose the renderer is given.
+    #[cfg(any(macinrender_output, not(windows_spatial_output)))]
     fn heard(&self) -> [f32; 3] {
         self.app.output.head_snapshot().pose.euler()
     }
@@ -236,24 +250,21 @@ fn dragging_the_picture_turns_the_listener_and_the_sound_with_them() {
     assert!((20.0..40.0).contains(&yaw), "{yaw}");
     assert!((5.0..15.0).contains(&pitch), "{pitch}");
     assert_eq!(stage.app.output.settings().head_source, HeadSource::Manual);
+    // Let go immediately, before the audio thread has caught up. No frame
+    // of the catch-up should pull the picture back toward the old heading.
+    stage.press(STAGE + vec2(180., 60.), false);
     stage.until("the renderer's pose", |stage| {
-        let [yaw, pitch, _] = stage.heard();
-        near([yaw, pitch], stage.look(), 0.2)
+        assert!(
+            near(stage.look(), [yaw, pitch], 0.001),
+            "{:?}",
+            stage.look()
+        );
+        let [az, el, _] = stage.heard();
+        near([az, el], [yaw, pitch], 0.2)
     });
 
-    // It stays there, as with the puck, and a key goes on from it.
-    stage.press(STAGE + vec2(180., 60.), false);
-    std::thread::sleep(Duration::from_millis(200));
-    stage.draw(vec![]);
-    assert!(near(stage.look(), [yaw, pitch], 0.3), "{:?}", stage.look());
-    let key = |key| Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    stage.draw(vec![key(egui::Key::ArrowLeft)]);
+    // A key goes on from it.
+    stage.tap(egui::Key::ArrowLeft);
     stage.until("a key's step", |stage| stage.look()[0] > yaw + 4.);
 
     // A double press on the scene faces front again.
@@ -271,33 +282,170 @@ fn dragging_the_picture_turns_the_listener_and_the_sound_with_them() {
     );
 }
 
-/// Where the head is not this program's to turn, a drag looks aside for as
-/// long as it lasts.
-fn glances_aside(mode: SpatialBackendKind, source: HeadSource) {
-    let mut stage = Stage::new(mode, source);
-    stage.enter();
-    stage.drag(vec2(-240., 0.));
-    assert!(stage.look()[0] < -25., "{:?}", stage.look());
-    assert_eq!(stage.app.output.settings().head_source, source);
-    assert!(stage.heard().iter().all(|angle| angle.abs() < 0.01));
-
-    stage.press(STAGE - vec2(240., 0.), false);
-    stage.until("the way back", |stage| near(stage.look(), [0., 0.], 1e-4));
-    assert_eq!(stage.app.output.settings().head_source, source);
-}
-
-/// The system places the listener, or in this build nothing does.
 #[test]
-#[cfg(not(windows_spatial_output))]
-fn a_drag_only_glances_aside_where_the_system_holds_the_head() {
-    glances_aside(SpatialBackendKind::Automatic, HeadSource::Automatic);
+#[cfg(any(macinrender_output, not(windows_spatial_output)))]
+fn a_camera_only_drag_stays_put_until_explicitly_reset() {
+    let mut stage = Stage::new(SpatialBackendKind::SystemSpatial, HeadSource::Automatic);
+    stage.enter();
+    let by = vec2(-240., -120.);
+    stage.drag(by);
+    let wanted = stage.look();
+    assert!(wanted[0] < -25. && wanted[1] < -10., "{wanted:?}");
+    stage.press(STAGE + by, false);
+    for _ in 0..10 {
+        stage.draw(vec![]);
+        assert!(near(stage.look(), wanted, 0.001));
+    }
+    assert_eq!(
+        stage.app.output.settings().head_source,
+        HeadSource::Automatic
+    );
+    assert!(stage.heard().iter().all(|angle| angle.abs() < 0.01));
+    stage.click_label(&tr::camera_listener());
+    assert!(near(stage.look(), [0.; 2], 0.001));
 }
 
-/// A sensor turns the real head, in front of a screen that stays put.
+/// Hold keeps the visual offset, while an explicit head recenter resets
+/// both the sensor's reference and the camera offset.
 #[test]
 #[cfg(macinrender_output)]
-fn a_drag_only_glances_aside_where_a_sensor_turns_the_head() {
-    glances_aside(SpatialBackendKind::SafBinaural, HeadSource::Osc);
+fn osc_keeps_the_view_offset_across_hold_and_clears_it_on_recenter() {
+    use crate::head_tracking::HeadStatus;
+    use std::net::{Ipv4Addr, UdpSocket};
+    let mut stage = Stage::new(SpatialBackendKind::SafBinaural, HeadSource::Manual);
+    let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let target = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let mut settings = stage.app.output.settings().clone();
+    settings.head_source = HeadSource::Osc;
+    settings.osc.port = target.port();
+    settings.osc.smoothing_ms = 0;
+    settings.osc.max_age_ms = 500;
+    stage.app.output.install_settings(settings);
+    stage.enter();
+    let send = |yaw: f32| {
+        let mut packet = [0u8; 28];
+        packet[..16].copy_from_slice(b"/ypr\0\0\0\0,fff\0\0\0\0");
+        packet[16..20].copy_from_slice(&yaw.to_be_bytes());
+        sender.send_to(&packet, target).unwrap();
+    };
+    stage.until("OSC input", |s| {
+        send(15.);
+        (s.heard()[0] - 15.).abs() < 0.001
+    });
+    stage.draw(vec![]);
+    assert!(near(stage.look(), [15., 0.], 0.001));
+    let by = vec2(-120., 60.);
+    stage.drag(by);
+    let dragged = stage.look();
+    assert!(dragged[0] < 0. && dragged[1] > 5.);
+    stage.press(STAGE + by, false);
+    stage.tap(egui::Key::H);
+    stage.until("held", |s| {
+        s.app.output.head_snapshot().status == HeadStatus::Held
+    });
+    send(30.);
+    stage.draw(vec![]);
+    assert!(near(stage.look(), dragged, 0.001));
+    stage.tap(egui::Key::H);
+    stage.until("resumed", |s| {
+        send(30.);
+        (s.heard()[0] - 30.).abs() < 0.001
+    });
+    stage.draw(vec![]);
+    assert!(near(stage.look(), [dragged[0] + 15., dragged[1]], 0.001));
+    stage.tap(egui::Key::R);
+    stage.until("recentered", |s| {
+        send(30.);
+        s.heard()[0].abs() < 0.001 && near(s.look(), [0.; 2], 0.001)
+    });
+    assert_eq!(stage.app.output.settings().head_source, HeadSource::Osc);
+}
+
+#[cfg(all(posebridge_input, macinrender_output))]
+impl Stage {
+    /// Feed samples to the real listener worker, without a BLE or USB device.
+    fn bridge(&mut self, angles: [f32; 3]) {
+        use crate::{head_tracking::HeadStatus, posebridge::Sample};
+        self.until("a fresh PoseBridge sample", |stage| {
+            let mut sample = stage.app.output.posebridge().sample.lock().unwrap();
+            let sequence = sample.as_ref().map_or(1, |last| last.sequence + 1);
+            *sample = Some(Sample {
+                instance: 1,
+                session: 1,
+                reference: 1,
+                sequence,
+                angles,
+                fresh: true,
+                age: Duration::ZERO,
+                queried_at: Instant::now(),
+            });
+            drop(sample);
+            let head = stage.app.output.head_snapshot();
+            head.status == HeadStatus::BridgeActive
+                && head
+                    .pose
+                    .euler()
+                    .into_iter()
+                    .zip(angles)
+                    .all(|(a, b)| (a - b).abs() < 0.001)
+        });
+        self.draw(vec![]);
+    }
+}
+
+#[test]
+#[cfg(all(posebridge_input, macinrender_output))]
+fn posebridge_moves_the_view_and_a_drag_offsets_only_the_camera() {
+    let mut stage = Stage::new(SpatialBackendKind::SafBinaural, HeadSource::PoseBridge);
+    let mut settings = stage.app.output.settings().clone();
+    settings.posebridge.smoothing_ms = 0.;
+    settings.posebridge.max_age_ms = 500;
+    stage.app.output.install_settings(settings);
+    stage.enter();
+    stage.bridge([0.; 3]);
+    let saved = stage.app.current_preferences().camera;
+    stage.bridge([20., -70., 12.]);
+    assert!(near(stage.look(), [20., -70.], 0.001));
+    assert!((stage.app.camera.listener_pose().unwrap()[2] - 12.).abs() < 0.001);
+    assert!(
+        !stage.app.scene_mesh.solid.is_empty(),
+        "look down at the body"
+    );
+
+    stage.bridge([20., -10., 0.]);
+    stage.show(&[([0., 0., -0.9], true)]);
+    let centre = plates(&stage.draw(vec![]))[0];
+    let by = vec2(120., -60.);
+    stage.drag(by);
+    let released = stage.look();
+    let offset = [released[0] - 20., released[1] + 10.];
+    assert!(offset[0] > 15. && offset[1] < -5.);
+    let after = plates(&stage.press(STAGE + by, false))[0];
+    assert!(
+        after.distance(centre) > 60.,
+        "the camera turned independently"
+    );
+    assert!(near(stage.look(), released, 0.001));
+    assert!((stage.heard()[0] - 20.).abs() < 0.001);
+
+    stage.bridge([40., -5., 3.]);
+    let expected = [40. + offset[0], -5. + offset[1]];
+    assert!(near(stage.look(), expected, 0.001), "{:?}", stage.look());
+    assert_eq!(
+        stage.app.output.settings().head_source,
+        HeadSource::PoseBridge
+    );
+    assert_eq!(stage.app.current_preferences().camera, saved);
+    stage.time += 1.;
+    stage.click(STAGE);
+    stage.click(STAGE);
+    stage.draw(vec![]);
+    assert!(near(stage.look(), [40., -5.], 0.001));
+    stage.bridge([41., -4., 4.]);
+    assert!(near(stage.look(), [41., -4.], 0.001));
 }
 
 #[test]

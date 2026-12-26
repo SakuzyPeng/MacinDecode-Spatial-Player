@@ -253,7 +253,6 @@ impl Camera {
 
     /// The head pose that sees this picture, or `None` from outside, where the
     /// view and the listener have nothing to do with each other.
-    #[cfg(any(video_export, test))]
     #[must_use]
     pub fn listener_pose(&self) -> Option<[f32; 3]> {
         self.listener.active.then_some([

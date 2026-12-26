@@ -401,7 +401,10 @@ impl PlayerApp {
         if !self.owns_head_orientation() {
             return;
         }
-        let angles = self.output.head_snapshot().pose.euler();
+        let angles = self
+            .output
+            .manual_heading()
+            .unwrap_or_else(|| self.output.head_snapshot().pose.euler());
         let source = self.output.settings().head_source;
         for command in shortcuts(context, &self.preferences.shortcuts, angles, source) {
             self.apply_head_command(command, context);
