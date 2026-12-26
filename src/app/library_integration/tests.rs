@@ -4995,6 +4995,8 @@ fn lyric_drop_keeps_offsets_and_never_imports_subtitles_as_media() {
     let song = app.lyrics.load.path.clone();
     let file = dir.path().join("manual.LrCx");
     std::fs::write(&file, "[00:01]manual lyrics").unwrap();
+    let ttml = dir.path().join("commentary.TtMl");
+    std::fs::write(&ttml, r#"<tt><body><p begin="1s">TTML</p></body></tt>"#).unwrap();
     app.preferences.lyrics.update(crate::lyrics::Link {
         song: song.clone(),
         file: PathBuf::new(),
@@ -5024,6 +5026,7 @@ fn lyric_drop_keeps_offsets_and_never_imports_subtitles_as_media() {
     });
     for (drop, expected, notice) in [
         (file.clone(), file, "Lyrics linked to current track"),
+        (ttml.clone(), ttml, "Lyrics linked to current track"),
         (
             dir.path().join("missing.lrc"),
             song.with_extension("lrc"),

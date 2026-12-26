@@ -1,4 +1,4 @@
-use super::LyricsDocument;
+use super::{LyricsDocument, MAX_DOCUMENT_BYTES};
 use crate::media::{MediaSource, sidecar, tags};
 use std::{
     io::Cursor,
@@ -139,13 +139,15 @@ impl Assets {
             artist.clone_into(&mut self.artist);
         }
     }
-    fn external(&mut self, path: PathBuf) {
-        if let Some(doc) =
-            sidecar::read(&path, 4 * 1024 * 1024).and_then(|b| LyricsDocument::parse(&b))
-        {
-            self.lyrics = Some(doc);
-            self.origin = Some(path);
-        }
+    fn external(&mut self, path: PathBuf) -> Result<(), String> {
+        let bytes = sidecar::read(&path, MAX_DOCUMENT_BYTES)
+            .ok_or_else(|| "cannot read lyrics or file exceeds 4 MiB".to_owned())?;
+        let ttml = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ttml"));
+        self.lyrics = Some(LyricsDocument::read(&bytes, ttml)?);
+        self.origin = Some(path);
+        Ok(())
     }
 
     /// Deterministic project assets: do not pick up neighboring files or
@@ -158,13 +160,9 @@ impl Assets {
     ) -> Result<Self, String> {
         let mut assets = Self::default();
         if let Some(path) = lyrics {
-            assets.external(path.to_owned());
-            if assets.lyrics.is_none() {
-                return Err(format!(
-                    "source.lyrics: cannot read commentary from {}",
-                    path.display()
-                ));
-            }
+            assets
+                .external(path.to_owned())
+                .map_err(|e| format!("source.lyrics ({}): {e}", path.display()))?;
         }
         if let Some(path) = cover {
             if let Some(bytes) = sidecar::read(path, sidecar::MAX_COVER_BYTES) {
@@ -187,8 +185,7 @@ impl Assets {
         let path = media.path();
         let mut assets = Self::default();
         if !manual.as_os_str().is_empty() {
-            assets.external(manual.to_owned());
-            assets.manual_failed = assets.lyrics.is_none();
+            assets.manual_failed = assets.external(manual.to_owned()).is_err();
         }
         if let Ok(open) = media.open()
             && open.is_mp4()
@@ -211,9 +208,9 @@ impl Assets {
             .into_iter()
             .flatten()
             {
-                for ext in ["lrc", "lrcx", "LRC", "LRCX", "txt", "TXT"] {
+                for ext in ["lrc", "lrcx", "LRC", "LRCX", "ttml", "TTML", "txt", "TXT"] {
                     if assets.lyrics.is_none() {
-                        assets.external(dir.join(name).with_extension(ext));
+                        let _ = assets.external(dir.join(name).with_extension(ext));
                     }
                 }
             }
@@ -412,12 +409,13 @@ mod tests {
         let mut counts = [0; 5];
         for name in list.lines() {
             let p = Path::new(name);
-            let doc = if p
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("lrc") || e.eq_ignore_ascii_case("lrcx"))
-            {
+            let doc = if p.extension().is_some_and(|e| {
+                super::super::FILE_EXTENSIONS
+                    .iter()
+                    .any(|ext| e.eq_ignore_ascii_case(ext))
+            }) {
                 counts[0] += 1;
-                LyricsDocument::parse(&std::fs::read(p).unwrap()).expect("local LRC")
+                LyricsDocument::parse(&std::fs::read(p).unwrap()).expect("local lyrics")
             } else {
                 let a = Assets::load(&MediaSource::new(p), Path::new(""), Path::new(""));
                 counts[1] += usize::from(a.art.is_some());
@@ -442,6 +440,52 @@ mod tests {
         ]
         .concat()
     }
+    #[test]
+    fn sidecar_ttml_beats_text_but_keeps_legacy_priority_and_invalid_link_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("mix.1.ac4");
+        let media = MediaSource::new(&song);
+        let folder = dir.path().join("lyrics");
+        std::fs::create_dir(&folder).unwrap();
+        let lookup = |manual: &Path| Assets::load(&media, manual, &folder);
+        let document = r#"<tt><body><p begin="1s" dur="2s">one</p></body></tt>"#;
+        let side = song.with_extension("ttml");
+        let local = folder.join("mix.1.TTML");
+        std::fs::write(&local, document).unwrap();
+        let auto = Path::new("");
+        // A case-insensitive volume can open the uppercase name on the
+        // first lowercase probe. Compare the resolved file in either case.
+        assert_eq!(
+            lookup(auto).origin.unwrap().canonicalize().unwrap(),
+            local.canonicalize().unwrap()
+        );
+        std::fs::write(song.with_extension("txt"), "fallback").unwrap();
+        std::fs::write(&side, document).unwrap();
+        let assets = lookup(auto);
+        assert_eq!(assets.origin.as_ref(), Some(&side));
+        assert_eq!(assets.lyrics.unwrap().at(1000), Some(0));
+        std::fs::write(song.with_extension("lrc"), "[00:01]first").unwrap();
+        assert_eq!(lookup(auto).origin, Some(song.with_extension("lrc")));
+        assert_eq!(lookup(&side).origin.as_ref(), Some(&side));
+        std::fs::write(&side, "a broken file").unwrap();
+        let assets = lookup(&side);
+        assert!(assets.manual_failed);
+        assert_eq!(assets.lyrics.unwrap().lines[0].text, "first");
+    }
+
+    #[test]
+    fn embedded_ttml_uses_the_same_clock_and_ignores_xml_headers() {
+        let text=br#"<?xml version="1.0"?><tt><body><p begin="00:02.1" end="00:03">word</p></body></tt>"#;
+        let lyric = atom(*b"\xa9lyr", &atom(*b"data", &[&[0; 8][..], text].concat()));
+        let meta = atom(*b"meta", &[&[0; 4][..], &atom(*b"ilst", &lyric)].concat());
+        let mut assets = Assets::default();
+        assets.embedded(&atom(*b"moov", &atom(*b"udta", &meta)));
+        let doc = assets.lyrics.unwrap();
+        assert_eq!(doc.at(2100), Some(0));
+        assert_eq!(doc.lines[0].text, "word");
+        assert_eq!(doc.at(3000), None);
+    }
+
     #[test]
     fn metadata_and_sidecar_priority() {
         let data =

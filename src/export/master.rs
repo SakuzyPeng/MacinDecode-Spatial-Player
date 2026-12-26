@@ -134,7 +134,7 @@ fn preset(mut c: Config, compact: bool) -> Config {
 pub fn command() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(2).map(PathBuf::from).collect();
     let [settings_path, master, companion, output, options @ ..] = args.as_slice() else {
-        return Err("Usage: --export-master SETTINGS.json MASTER.wav COMPANION.m4a OUTPUT.mp4 [--compact | --compact-amber] [--lyrics FILE.lrc] [--prefix-frames COUNT]".into());
+        return Err("Usage: --export-master SETTINGS.json MASTER.wav COMPANION.m4a OUTPUT.mp4 [--compact | --compact-amber] [--lyrics FILE.lrc|FILE.ttml] [--prefix-frames COUNT]".into());
     };
     if output.try_exists().map_err(|e| e.to_string())? {
         return Err(format!("Output already exists: {}", output.display()));

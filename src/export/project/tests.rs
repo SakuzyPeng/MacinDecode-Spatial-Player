@@ -256,6 +256,29 @@ fn adm_clip_does_not_require_a_companion_or_sidecar_search() {
     let art = p.stage.assets.unwrap();
     assert!(art.lyrics.is_some());
     assert!(art.art.is_some());
+    doc["source"]["lyrics"] = json!("comments.ttml");
+    fs::write(
+        root.join("comments.ttml"),
+        r#"<tt><body>
+        <p begin="10ms" end="80ms"><span begin="0s" dur="45ms">入场</span></p>
+        </body></tt>"#,
+    )
+    .unwrap();
+    let input = input::prepare(&read(root, &doc).unwrap()).unwrap();
+    let assets = input.stage.assets.unwrap();
+    let comments = assets.lyrics.as_ref().unwrap();
+    assert_eq!(comments.at(25), Some(0));
+    assert_eq!(comments.lines[0].spans[0].end, 55);
+    fs::write(
+        root.join("comments.ttml"),
+        "<tt><body>\n<p begin=\"bogus\">oops</p></body></tt>",
+    )
+    .unwrap();
+    let error = input::prepare(&read(root, &doc).unwrap()).err().unwrap();
+    assert!(
+        error.contains("source.lyrics") && error.contains("TTML at 2:1") && error.contains("begin"),
+        "{error}"
+    );
     doc["output"]["end"] = json!("00:01");
     assert!(
         input::prepare(&read(root, &doc).unwrap())

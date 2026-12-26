@@ -1308,7 +1308,7 @@
           "description": "By default .wav, .bwf, .rf64 and .bw64 select ADM."
         },
         "lyrics": {
-          "description": "Explicit LRC/LRCX commentary overrides embedded lyrics.",
+          "description": "Explicit LRC, LRCX, TTML or plain text commentary overrides embedded lyrics.",
           "minLength": 1,
           "type": [
             "string",

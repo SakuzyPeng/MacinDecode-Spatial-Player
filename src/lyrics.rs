@@ -18,6 +18,7 @@ pub use style::{Effect, Lift, Mode, Style, Translation};
 const MAX_LINE_BYTES: usize = 16_384;
 const MAX_LINES: usize = 50_000;
 const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
+pub const FILE_EXTENSIONS: &[&str] = &["lrc", "lrcx", "ttml", "txt"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {

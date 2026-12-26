@@ -38,7 +38,7 @@ pub(super) struct Source {
     pub companion: Option<PathBuf>,
     /// Explicit image overrides embedded artwork.
     pub cover: Option<PathBuf>,
-    /// Explicit LRC/LRCX commentary overrides embedded lyrics.
+    /// Explicit LRC, LRCX, TTML or plain text commentary overrides embedded lyrics.
     pub lyrics: Option<PathBuf>,
     pub lyrics_offset_ms: Option<i32>,
     pub title: Option<String>,

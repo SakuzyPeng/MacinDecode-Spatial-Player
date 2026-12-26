@@ -141,7 +141,7 @@ impl PlayerApp {
             track: Some(self.lyrics.load.path.clone()),
             future: Box::pin(
                 rfd::AsyncFileDialog::new()
-                    .add_filter(tr::lyrics_title(), &["lrc", "lrcx", "txt"])
+                    .add_filter(tr::lyrics_title(), lyrics::FILE_EXTENSIONS)
                     .pick_file(),
             ),
         });
