@@ -44,13 +44,34 @@ player="${CARGO_TARGET_DIR:-target}/release/macindecode-spatial-player"
 | `source.path`、`source.kind` | `.wav`、`.bwf`、`.rf64` 和 `.bw64` 默认用 `adm`。其他扩展名用 `media`，走播放器的文件解码器。可显式指定类型。 |
 | `source.companion` | 仅 ADM 使用。配套发行文件可提供封面及原音轨。整曲 `original` 或 `dual` 时必填。校验时长允许相差一个母版采样，仍需确认混音和起点一致。 |
 | `source.cover` | 独立封面优先于内嵌封面。未指定时可从主媒体或 ADM 配套文件取图。显式要求展示封面却没有图像会报错。 |
-| `source.lyrics` | UTF-8 LRC 或 LRCX 评论稿，最多 4 MiB。沿用歌词的时间、换句、翻译和逐字效果。普通媒体可回退至内嵌歌词，ADM 不取配套文件的歌词。工程不搜索相邻同名文件。 |
+| `source.lyrics` | LRC、LRCX、TTML 或纯文本评论稿，最多 4 MiB。沿用歌词的时间、换句、翻译和逐字效果。普通媒体可回退至内嵌歌词，ADM 不取配套文件的歌词。工程不搜索相邻同名文件。 |
 | `source.lyrics_offset_ms` | 整数毫秒，正数使评论提前。与 LRC 自带偏移相加，只改变字幕时钟。 |
 | `source.title`、`source.artist` | 显式值覆盖内嵌信息。缺少标题时用主素材文件名。 |
 
 ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM 原始轨号。AC-4、E-AC-3 和 APAC 按实际解码结果显示对象或声道。遇到 JOC 绑定失败，请检查命令行中的兼容声道提示。发行文件的对象序号不能用来核对母版轨号。
 
 要在《Dead》上加入自己的评论，把 `"lyrics": "commentary.lrc"` 放在 `source` 中即可。按原曲时间写 `[00:44.00]` 这样的时间戳。未写评论稿时仍可检查上墙封面和机位。
+
+### 使用 TTML 评论
+
+将 `source.lyrics` 设为 `"commentary.ttml"`，与 LRC 共用 `lyrics_offset_ms` 和所有显示设置。下例中，第一句从原曲第 44 秒显示到第 46 秒，第二段高亮从第 44.9 秒开始。试片从 00:45 起片时会直接进入第二段。完整的[短例字幕](examples/cues.ttml)可以替换 [dual.json](examples/dual.json) 里的 `cues.lrc`。
+
+```xml
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <body><div>
+    <p begin="00:00:44.000" end="00:00:46.000">
+      <span begin="0s" dur="900ms">镜头向右</span><span begin="900ms" end="2s">，双耳开始跟随</span>
+      <span ttm:role="x-translation" xml:lang="en">Head tracking fades in.</span>
+    </p>
+  </div></body>
+</tt>
+```
+
+- 一条 `p` 对应一行。用 `begin`、`end` 或 `dur` 设置时间。给 `span` 写时间并打开 `scene.karaoke` 可逐字或逐词高亮。无时间信息的文档按纯文本浏览。
+- [TTML 媒体时间](https://www.w3.org/TR/ttml2/#timing)支持时分秒、非丢帧时间码以及 `h`、`m`、`s`、`ms`、`f`、`t`。默认子级从父元素起点计时，`timeContainer="seq"` 从前一项结束时计时。帧和 tick 按文档的帧率、倍率、子帧率及 tick 率换算，与视频导出帧率无关。
+- [Apple 风格歌词](https://help.apple.com/itc/videoaudioassetguide/en.lproj/itcd7579a252.html)的时钟、简写 `MM:SS.sss` 和无单位秒数按原曲绝对时间读。未标明格式时，如果一组时钟起点都在父区间内，但按相对时间会丢词，也按绝对时间读。需要明确表达相对时间时，建议用 `s` 或 `ms`。
+- `ttm:role="x-translation"`、同起点译文和按 `itunes:key` 引用的译文可进入第二行。罗马音、背景声部也共用这行。一个时刻只高亮一条主句，下一句开始时结束前一句。换行符 `br` 在同一行内转为空格。
+- 使用现有字幕、屏幕、歌词墙或整页样式。暂不还原 TTML 的字体、定位、分区或特效，也不单独封装字幕轨。请用 UTF-8 保存，XML 中的 `&` 要写成 `&amp;`。解析失败时用 `--check-project` 查看具体位置。
 
 ## 时间轴和试片
 

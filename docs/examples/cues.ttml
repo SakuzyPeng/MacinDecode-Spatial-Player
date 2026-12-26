@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="zh-Hans">
+  <body>
+    <div>
+      <p begin="00:00:00.000" end="00:00:00.500">外景 · 头部向左 60°</p>
+      <p begin="00:00:00.500" end="00:00:01.500">
+        <span begin="0s" dur="450ms">推入第一人称</span>
+        <span begin="450ms" end="1s">，镜头向右</span>
+        <span ttm:role="x-translation" xml:lang="en">The camera turns right.</span>
+      </p>
+      <p begin="00:00:01.500" end="00:00:01.900">双耳跟随 100%</p>
+      <p begin="00:00:01.900" end="00:00:03.072">返回外景 · 头部回正</p>
+    </div>
+  </body>
+</tt>
