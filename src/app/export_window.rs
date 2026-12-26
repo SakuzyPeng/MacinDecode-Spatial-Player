@@ -187,6 +187,8 @@ impl PlayerApp {
             )
         });
         let stage = Stage {
+            #[cfg(feature = "master-export")]
+            program: None,
             master: None,
             assets,
             title,

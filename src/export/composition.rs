@@ -39,6 +39,8 @@ pub struct MasterView {
 
 #[derive(Clone, Default)]
 pub struct Stage {
+    #[cfg(feature = "master-export")]
+    pub(crate) program: Option<Arc<super::project::Program>>,
     pub master: Option<MasterView>,
     pub assets: Option<Arc<Assets>>,
     pub title: String,

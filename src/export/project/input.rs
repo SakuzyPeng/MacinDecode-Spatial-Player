@@ -235,7 +235,9 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
     }
     let full_length =
         (job.output.start.is_none() && job.output.end.is_none()).then_some(input.frames);
+    let program = super::Program::compile(&job.video, input.rate, &job.cues);
     let stage = Stage {
+        program: Some(Arc::new(program)),
         master: input.master,
         title: assets.title.clone(),
         assets: Some(Arc::new(assets)),

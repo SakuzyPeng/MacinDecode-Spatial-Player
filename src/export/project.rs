@@ -3,7 +3,9 @@
 mod input;
 mod model;
 mod settings;
+mod timeline;
 mod validate;
+pub(crate) use timeline::Program;
 
 use super::Config;
 use crate::{backend::OutputSettings, preferences, scene3d::camera::Camera};
