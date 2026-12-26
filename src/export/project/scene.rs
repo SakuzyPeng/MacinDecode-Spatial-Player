@@ -82,6 +82,7 @@ pub(super) struct ScenePath {
     subtitles: Track<f32>,
     subtitles_style: Style,
     subtitles_offset: i32,
+    has_lyrics: bool,
 }
 
 fn check_subtitles_slot(
@@ -129,6 +130,7 @@ impl ScenePath {
             subtitles: Track::new(f32::from(sub_on)),
             subtitles_style,
             subtitles_offset: job.source.subtitles_offset_ms.unwrap_or(0),
+            has_lyrics: assets.lyrics.is_some(),
         };
         for (index, cue) in job.cues.iter().enumerate() {
             let Some(action) = cue.scene else {
@@ -194,6 +196,30 @@ impl ScenePath {
     }
     pub fn subtitles_offset(&self) -> i32 {
         self.subtitles_offset
+    }
+
+    /// Active 3D scene viewport aspect ratio after reserving space for bottom
+    /// subtitles or a floating display.
+    pub fn scene_aspect(&self, sample: u64, stage_aspect: f32) -> f32 {
+        let (_, pose, _) = self.display(sample);
+        let main_card = pose.subtitle() * f32::from(self.has_lyrics);
+        let mut uv = crate::lyrics::layout::scene_uv_for_video(pose, main_card, stage_aspect);
+        let sub_shown = (self.subtitles_shown(sample) * (1. - pose.page)).clamp(0., 1.);
+        if sub_shown > 0. {
+            let sub_pose = Pose {
+                shown: sub_shown,
+                physical: 0.,
+                page: 0.,
+                full: 0.,
+                outside: 0.,
+            };
+            let sub_uv =
+                crate::lyrics::layout::scene_uv_for_video(sub_pose, sub_shown, stage_aspect);
+            uv.max.y = uv.max.y.min(sub_uv.max.y);
+        }
+        let w = uv.width().max(0.1);
+        let h = uv.height().max(0.1);
+        stage_aspect * (w / h)
     }
 
     pub fn room(&self, sample: u64) -> f32 {

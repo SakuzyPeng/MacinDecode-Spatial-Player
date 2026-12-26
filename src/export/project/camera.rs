@@ -3,7 +3,8 @@
 //! translation or roll cue does not reset a running orbit's phase.
 use super::{
     Resolved,
-    model::{CameraAction, Easing, Motion, Palette, View},
+    model::{AutoFit, CameraAction, Easing, Motion, Palette, View},
+    scene::ScenePath,
     timeline::{Switch, Track, Transition},
 };
 use crate::{
@@ -190,33 +191,164 @@ fn preset(view: View) -> Option<[f32; 2]> {
     preset.angles().map(|(a, b)| [a, b])
 }
 
+struct SegmentEvent {
+    at: u64,
+    transition: Transition,
+    inside: bool,
+    explicit_height: Option<f32>,
+    fit: Option<bool>,
+    reframes: bool,
+}
+
+const ORDINARY_BOUNDS: ([f32; 3], [f32; 3]) = (
+    [
+        -params::ROOM_WIDTH * 0.5,
+        params::ROOM_FLOOR_Y,
+        -params::ROOM_DEPTH * 0.5,
+    ],
+    [
+        params::ROOM_WIDTH * 0.5,
+        params::ROOM_CEILING_Y,
+        params::ROOM_DEPTH * 0.5,
+    ],
+);
+
+fn bounds_at(sample: u64, room: Option<&RoomView>, scene: &ScenePath) -> ([f32; 3], [f32; 3]) {
+    let Some(room) = room else {
+        return ORDINARY_BOUNDS;
+    };
+    let progress = scene.room(sample);
+    if progress <= 0.01 {
+        ORDINARY_BOUNDS
+    } else if progress >= 0.99 {
+        room.bounds()
+    } else {
+        let (r_low, r_high) = room.bounds();
+        (
+            std::array::from_fn(|i| ORDINARY_BOUNDS.0[i].min(r_low[i])),
+            std::array::from_fn(|i| ORDINARY_BOUNDS.1[i].max(r_high[i])),
+        )
+    }
+}
+
+fn push_segment_event(events: &mut Vec<SegmentEvent>, event: SegmentEvent, has_camera: bool) {
+    if let Some(last) = events.last_mut().filter(|e| e.at == event.at) {
+        last.inside = event.inside;
+        if has_camera {
+            last.transition = event.transition;
+        }
+        if event.explicit_height.is_some() {
+            last.explicit_height = event.explicit_height;
+        }
+        if event.fit.is_some() {
+            last.fit = event.fit;
+        }
+        last.reframes |= event.reframes;
+    } else {
+        events.push(event);
+    }
+}
+
 impl CameraPath {
     pub(super) fn compile(
         job: &Resolved,
         rate: u32,
         frames: u64,
         room: Option<&RoomView>,
+        scene: &ScenePath,
     ) -> Result<Self, String> {
         let mut path = Self::initial(job.camera, &job.video, rate, frames);
         let mut listener = job.camera.is_listener();
+        let mut events = vec![SegmentEvent {
+            at: 0,
+            transition: Transition::new(0, rate, Some(0.), None, 0.),
+            inside: listener,
+            explicit_height: None,
+            fit: None,
+            reframes: !listener,
+        }];
         for (i, cue) in job.cues.iter().enumerate() {
+            let at = cue.at.sample(rate);
+            let mut cam_transition = None;
+            let mut cam_reframes = false;
+            let mut explicit_height = None;
+            let mut fit = None;
             if let Some(action) = cue.camera {
                 let next = action.view.map_or(listener, |view| view == View::Listener);
-                path.apply(cue.at.sample(rate), action, &job.video, listener, next)
+                if next && action.fit == Some(true) {
+                    return Err(format!("timeline[{i}].camera.fit: requires an exterior view"));
+                }
+                let t = path
+                    .apply(at, action, &job.video, listener, next)
                     .map_err(|e| format!("timeline[{i}].camera: {e}"))?;
+                let switching = listener != next;
                 listener = next;
+                cam_transition = Some(t);
+                explicit_height = action.height;
+                fit = action.fit;
+                cam_reframes = !next
+                    && (switching
+                        || action.view.is_some()
+                        || action.motion.is_some()
+                        || action.azimuth.is_some()
+                        || action.elevation.is_some()
+                        || action.target.is_some()
+                        || action.height.is_some()
+                        || action.fit.is_some());
+            }
+            let scene_reframes = !listener
+                && cue.scene.is_some_and(|s| {
+                    s.room.is_some() || s.subtitles.is_some() || s.lyrics.is_some()
+                });
+            if cam_reframes || scene_reframes || cue.camera.is_some() {
+                let transition = cam_transition.unwrap_or_else(|| {
+                    let s = cue.scene.unwrap_or_default();
+                    let default = if s.room.is_some() {
+                        f64::from(params::ROOM_SWITCH_SECONDS)
+                    } else {
+                        0.62
+                    };
+                    Transition::new(
+                        at,
+                        rate,
+                        s.duration,
+                        s.easing.or(Some(Easing::Smootherstep)),
+                        default,
+                    )
+                });
+                push_segment_event(
+                    &mut events,
+                    SegmentEvent {
+                        at,
+                        transition,
+                        inside: listener,
+                        explicit_height,
+                        fit,
+                        reframes: cam_reframes || scene_reframes,
+                    },
+                    cam_transition.is_some(),
+                );
             }
         }
         let compact = matches!(job.scene.palette, Some(Palette::Amber | Palette::Compact));
-        let auto = job.scene.auto_fit.unwrap_or_else(|| {
-            compact
+        let auto_mode = job.scene.auto_fit.unwrap_or_else(|| {
+            if compact
                 && !job.cues.iter().any(|c| {
-                    c.camera
-                        .is_some_and(|a| a.height.is_some() || a.target.is_some())
+                    c.camera.is_some_and(|a| {
+                        a.height.is_some() || a.target.is_some() || a.fit.is_some()
+                    })
                 })
+            {
+                AutoFit::Global
+            } else {
+                AutoFit::Off
+            }
         });
-        if auto {
-            path.fit(frames, room, job);
+        let margin = job.scene.fit_margin.unwrap_or(1.05);
+        if auto_mode == AutoFit::PerCue || events.iter().any(|e| e.fit == Some(true)) {
+            path.fit_segments(&events, frames, room, scene, job, auto_mode, margin);
+        } else if auto_mode == AutoFit::Global {
+            path.fit_global(frames, room, scene, job, margin);
         }
         Ok(path)
     }
@@ -272,7 +404,7 @@ impl CameraPath {
         config: &Config,
         was_inside: bool,
         inside: bool,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Transition, &'static str> {
         if inside && (c.azimuth.is_some() || c.elevation.is_some()) {
             return Err("use yaw and pitch in listener view");
         }
@@ -353,7 +485,7 @@ impl CameraPath {
         if let Some(target) = c.target {
             self.target.set(t, target);
         }
-        Ok(())
+        Ok(travel)
     }
 
     // Use one scale for the full song, even for a short clip. Only exterior
@@ -362,9 +494,16 @@ impl CameraPath {
         clippy::cast_precision_loss,
         reason = "export resolutions fit in a float"
     )]
-    fn fit(&mut self, frames: u64, room: Option<&RoomView>, job: &Resolved) {
+    fn fit_global(
+        &mut self,
+        frames: u64,
+        room: Option<&RoomView>,
+        scene: &ScenePath,
+        job: &Resolved,
+        margin: f32,
+    ) {
         let [width, height] = job.video.size;
-        let bounds = room.map_or(([-1., -1., -1.], [1., 1., 1.]), RoomView::bounds);
+        let stage_aspect = width as f32 / height as f32;
         let last = frames.saturating_sub(1);
         let steps = last.min(16_384);
         let uniform = (0..=steps).map(|i| i * last.div_ceil(steps.max(1)));
@@ -372,14 +511,91 @@ impl CameraPath {
             .cues
             .iter()
             .filter_map(|cue| cue.camera.map(|_| cue.at.sample(self.rate)));
-        let views = uniform
+        let samples: Vec<_> = uniform
             .chain(changes)
-            .map(|at| self.value(at.min(last)).exterior());
-        self.scale = self
-            .base
-            .fit_path(views, width as f32 / height as f32, bounds)
-            .ortho_height()
-            / self.base.ortho_height();
+            .map(|at| at.min(last))
+            .filter(|&at| self.enter.value(at) < 0.999)
+            .map(|at| {
+                (
+                    self.value(at).exterior(),
+                    scene.scene_aspect(at, stage_aspect),
+                    bounds_at(at, room, scene),
+                )
+            })
+            .collect();
+        if samples.is_empty() {
+            return;
+        }
+        let fitted = Camera::fit_views(&samples, self.base.ortho_height(), margin);
+        self.scale = (fitted / self.base.ortho_height()).max(1.0);
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::too_many_arguments,
+        reason = "export resolutions fit in a float; internal compiler helper"
+    )]
+    fn fit_segments(
+        &mut self,
+        events: &[SegmentEvent],
+        frames: u64,
+        room: Option<&RoomView>,
+        scene: &ScenePath,
+        job: &Resolved,
+        auto_mode: AutoFit,
+        margin: f32,
+    ) {
+        let [width, height] = job.video.size;
+        let stage_aspect = width as f32 / height as f32;
+        let last = frames.saturating_sub(1);
+        let mut rebuilt = Track::new(self.base.ortho_height());
+        let mut current = self.base.ortho_height();
+        for (idx, ev) in events.iter().enumerate() {
+            let next_at = events.get(idx + 1).map_or(frames, |e| e.at);
+            if let Some(explicit) = ev.explicit_height {
+                if ev.at == 0 && ev.transition.length == 0 {
+                    rebuilt = Track::new(explicit);
+                } else {
+                    rebuilt.set(ev.transition, explicit);
+                }
+                current = explicit;
+                continue;
+            }
+            if ev.inside || ev.fit == Some(false) {
+                continue;
+            }
+            let should_fit = ev.fit == Some(true) || (auto_mode == AutoFit::PerCue && ev.reframes);
+            if !should_fit {
+                continue;
+            }
+            let end = next_at.saturating_sub(1).min(last);
+            let start = ev.at.saturating_add(ev.transition.length).min(end);
+            let span = end.saturating_sub(start);
+            let steps = span.min(96);
+            let samples: Vec<_> = (0..=steps)
+                .map(|i| start + i * span.div_ceil(steps.max(1)))
+                .map(|at| at.min(end))
+                .filter(|&at| self.enter.value(at) < 0.999)
+                .map(|at| {
+                    (
+                        self.value(at).exterior(),
+                        scene.scene_aspect(at, stage_aspect),
+                        bounds_at(at, room, scene),
+                    )
+                })
+                .collect();
+            if samples.is_empty() {
+                continue;
+            }
+            let fitted = Camera::fit_views(&samples, current, margin);
+            if ev.at == 0 && ev.transition.length == 0 {
+                rebuilt = Track::new(fitted);
+            } else {
+                rebuilt.set(ev.transition, fitted);
+            }
+            current = fitted;
+        }
+        self.height = rebuilt;
     }
 
     #[allow(

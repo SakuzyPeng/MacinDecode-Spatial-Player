@@ -229,6 +229,9 @@ fn resolve(file: &Path) -> Result<Resolved, String> {
             config.lyrics.mode = crate::lyrics::Mode::Subtitles;
         }
     }
+    if scene.fit_margin.is_some_and(|m| !(1.0..=1.5).contains(&m)) {
+        return Err("scene.fit_margin: expected 1.0..1.5".into());
+    }
     settings::scene(&mut config, &mut camera, &scene);
     config.lyric_offset = source.lyrics_offset_ms.unwrap_or(0);
     Ok(Resolved {

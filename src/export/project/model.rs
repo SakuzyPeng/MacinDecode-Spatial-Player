@@ -191,8 +191,70 @@ pub(super) struct Scene {
     pub translation: Option<Translation>,
     pub effect: Option<Effect>,
     pub projection: Option<Projection>,
-    /// Widen the outside shot once for the whole path, preserving relative zoom.
-    pub auto_fit: Option<bool>,
+    /// Fit exterior shots to the visible room or object bounds: false/"off",
+    /// true/"global" (one scale for the whole path), or `"per_cue"` (per-segment
+    /// framing that adapts to camera angles, room visibility and subtitles).
+    pub auto_fit: Option<AutoFit>,
+    /// Margin multiplier around fitted exterior bounds (default 1.05, range 1.0..1.5).
+    pub fit_margin: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AutoFit {
+    Off,
+    Global,
+    PerCue,
+}
+
+impl<'de> Deserialize<'de> for AutoFit {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl de::Visitor<'_> for Visitor {
+            type Value = AutoFit;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean or one of \"off\", \"global\", \"per_cue\"")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v { AutoFit::Global } else { AutoFit::Off })
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "off" => Ok(AutoFit::Off),
+                    "global" => Ok(AutoFit::Global),
+                    "per_cue" => Ok(AutoFit::PerCue),
+                    _ => Err(E::unknown_variant(v, &["off", "global", "per_cue"])),
+                }
+            }
+        }
+        d.deserialize_any(Visitor)
+    }
+}
+
+impl JsonSchema for AutoFit {
+    fn schema_name() -> String {
+        "AutoFit".into()
+    }
+    fn json_schema(_: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        schemars::schema::Schema::Object(schemars::schema::SchemaObject {
+            subschemas: Some(Box::new(schemars::schema::SubschemaValidation {
+                any_of: Some(vec![
+                    schemars::schema::SchemaObject {
+                        instance_type: Some(schemars::schema::InstanceType::Boolean.into()),
+                        ..Default::default()
+                    }
+                    .into(),
+                    schemars::schema::SchemaObject {
+                        instance_type: Some(schemars::schema::InstanceType::String.into()),
+                        enum_values: Some(vec![json!("off"), json!("global"), json!("per_cue")]),
+                        ..Default::default()
+                    }
+                    .into(),
+                ]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
@@ -216,6 +278,8 @@ pub(super) struct CameraAction {
     pub elevation: Option<f32>,
     /// Vertical size of the frame at the target plane. Smaller zooms in.
     pub height: Option<f32>,
+    /// Automatically solve exterior height for this shot. Mutually exclusive with height.
+    pub fit: Option<bool>,
     /// Camera target in world [x, y, z] coordinates.
     pub target: Option<[f32; 3]>,
     /// Independent POV yaw, pitch, roll and field of view in degrees.
@@ -369,6 +433,7 @@ pub(super) fn schema() -> Value {
         ("CameraAction", &["elevation", "orbit_pitch"], -89., 89.),
         ("CameraAction", &["fov"], 45., 115.),
         ("CameraAction", &["height"], 0.35, 6.),
+        ("Scene", &["fit_margin"], 1.0, 1.5),
         ("CameraAction", &["period"], 0.001, 6_000_000.),
         ("CameraAction", &["pitch"], -85., 85.),
         ("HeadAction", &["pitch"], -85., 85.),
@@ -412,6 +477,7 @@ fn require_any_of(defs: &mut Value) {
                 "azimuth",
                 "elevation",
                 "height",
+                "fit",
                 "target",
                 "yaw",
                 "pitch",

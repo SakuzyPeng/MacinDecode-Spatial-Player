@@ -100,6 +100,21 @@
       ],
       "type": "string"
     },
+    "AutoFit": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "enum": [
+            "off",
+            "global",
+            "per_cue"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "CameraAction": {
       "additionalProperties": false,
       "anyOf": [
@@ -161,6 +176,18 @@
           },
           "required": [
             "height"
+          ]
+        },
+        {
+          "properties": {
+            "fit": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "fit"
           ]
         },
         {
@@ -267,6 +294,13 @@
           "minimum": -89.0,
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "fit": {
+          "description": "Automatically solve exterior height for this shot. Mutually exclusive with height.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -959,11 +993,15 @@
       "description": "Initial picture settings. Timed changes are in timeline[].scene.",
       "properties": {
         "auto_fit": {
-          "description": "Widen the outside shot once for the whole path, preserving relative zoom.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AutoFit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Fit exterior shots to the visible room or object bounds: false/\"off\", true/\"global\" (one scale for the whole path), or `\"per_cue\"` (per-segment framing that adapts to camera angles, room visibility and subtitles)."
         },
         "cover": {
           "anyOf": [
@@ -1001,6 +1039,16 @@
           "description": "Fade objects where they overlap a physical lyric panel or album.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "fit_margin": {
+          "description": "Margin multiplier around fitted exterior bounds (default 1.05, range 1.0..1.5).",
+          "format": "float",
+          "maximum": 1.5,
+          "minimum": 1.0,
+          "type": [
+            "number",
             "null"
           ]
         },

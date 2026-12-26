@@ -59,7 +59,8 @@ fn shipped_examples_use_valid_cues_and_the_documented_clocks() {
             fs::write(root.join(file), b"placeholder").unwrap();
         }
         let job = read(root, &doc).unwrap();
-        let camera = camera::CameraPath::compile(&job, 48000, 48000 * 90, None).unwrap();
+        let scene = scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default()).unwrap();
+        let camera = camera::CameraPath::compile(&job, 48000, 48000 * 90, None, &scene).unwrap();
         let controls = timeline::Controls::compile(&job.video, 48000, &job.cues);
         let mid = if name == "Dead.json" {
             assert_eq!(job.video.audio_mode, AudioMode::Dual);
@@ -318,7 +319,8 @@ fn path_for(events: Value) -> super::camera::CameraPath {
     let mut doc = example(tmp.path());
     doc["timeline"] = events;
     let job = read(tmp.path(), &doc).unwrap();
-    super::camera::CameraPath::compile(&job, 48000, 48000 * 60, None).unwrap()
+    let scene = scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default()).unwrap();
+    super::camera::CameraPath::compile(&job, 48000, 48000 * 60, None, &scene).unwrap()
 }
 
 #[test]
@@ -609,10 +611,12 @@ pub(in crate::export) fn demo_program(events: Value) -> Program {
         lyrics: crate::lyrics::LyricsDocument::parse(b"[00:00]one\n[00:01]two"),
         ..Default::default()
     };
+    let scene = scene::ScenePath::compile(&job, 48000, &assets).unwrap();
+    let camera = camera::CameraPath::compile(&job, 48000, 144_000, None, &scene).unwrap();
     Program {
-        camera: camera::CameraPath::compile(&job, 48000, 144_000, None).unwrap(),
+        camera,
         controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
-        scene: scene::ScenePath::compile(&job, 48000, &assets).unwrap(),
+        scene,
     }
 }
 
@@ -630,10 +634,12 @@ pub(in crate::export) fn demo_dual_program(events: Value) -> Program {
         lyrics: crate::lyrics::LyricsDocument::parse(b"[00:00]Song lyric"),
         ..Default::default()
     };
+    let scene = scene::ScenePath::compile(&job, 48000, &assets).unwrap();
+    let camera = camera::CameraPath::compile(&job, 48000, 192_000, None, &scene).unwrap();
     Program {
-        camera: camera::CameraPath::compile(&job, 48000, 192_000, None).unwrap(),
+        camera,
         controls: timeline::Controls::compile(&job.video, 48000, &job.cues),
-        scene: scene::ScenePath::compile(&job, 48000, &assets).unwrap(),
+        scene,
     }
 }
 
@@ -781,4 +787,119 @@ fn normalized_project_cache_and_rescan_follow_the_same_head_track() {
         .map(|(x, y)| (x - y).abs())
         .fold(0f32, f32::max);
     assert!(max < 1e-6, "cache and rescan differ by {max}");
+}
+
+#[test]
+fn per_cue_auto_fit_adapts_to_elevation_room_and_subtitles() {
+    let temp = tempfile::tempdir().unwrap();
+    let media = temp.path().join("track.wav");
+    fs::write(&media, b"").unwrap();
+    let subs = temp.path().join("commentary.lrc");
+    fs::write(&subs, "[00:00]Commentary line\n").unwrap();
+
+    let make = |size: [u32; 2], with_subs: bool| {
+        let mut proj = json!({
+            "version": 1,
+            "source": { "path": "track.wav" },
+            "output": { "path": "out.mp4" },
+            "video": { "size": size, "fps": 60 },
+            "scene": {
+                "projection": "perspective",
+                "room": true,
+                "auto_fit": "per_cue",
+                "fit_margin": 1.05
+            },
+            "timeline": [
+                { "at": "00:00", "camera": { "view": "back", "elevation": 18 } },
+                { "at": "00:05", "camera": { "view": "iso", "elevation": 46, "duration": 1.0 } },
+                { "at": "00:10", "scene": { "room": false, "duration": 0.5 } }
+            ]
+        });
+        if with_subs {
+            proj["source"]["subtitles"] = json!("commentary.lrc");
+            proj["scene"]["subtitles"] = json!(true);
+        }
+        let resolved = read(temp.path(), &proj).unwrap();
+        let geometry =
+            crate::room_package::RoomGeometry::parse(crate::room_package::BUILTIN_MANIFEST)
+                .unwrap();
+        let room = crate::scene3d::room::RoomView::new(&geometry, None);
+        let assets = crate::lyrics::Assets::default();
+        let scene = scene::ScenePath::compile(&resolved, 48_000, &assets).unwrap();
+        let cam = camera::CameraPath::compile(&resolved, 48_000, 15 * 48_000, Some(&room), &scene)
+            .unwrap();
+        (cam, scene)
+    };
+
+    let (wide, _) = make([1920, 1080], false);
+    let h_back = wide.value(48_000).ortho_height();
+    let h_high = wide.value(7 * 48_000).ortho_height();
+    let h_noroom = wide.value(12 * 48_000).ortho_height();
+
+    // High elevation projects taller than low back view and must widen independently.
+    assert!(
+        h_high > h_back + 0.25,
+        "high={h_high} should widen vs back={h_back}"
+    );
+    // Toggling the room changes the visible bounds from the shoebox room to the
+    // ordinary coordinate box, so per_cue re-solves a distinct height automatically.
+    assert!(
+        (h_noroom - h_high).abs() > 0.10,
+        "no-room={h_noroom} should adapt vs high-room={h_high}"
+    );
+
+    // On a width-limited portrait canvas, reserving the bottom subtitle band widens the
+    // 3D viewport's aspect ratio, so per_cue zooms in to keep the horizontal fill tight.
+    let (portrait_plain, scene_plain) = make([1080, 1920], false);
+    let (portrait_subs, scene_subs) = make([1080, 1920], true);
+    let stage_aspect = 1080.0 / 1920.0;
+    assert!(
+        scene_subs.scene_aspect(48_000, stage_aspect)
+            > scene_plain.scene_aspect(48_000, stage_aspect) + 0.05
+    );
+    assert!(
+        portrait_subs.value(48_000).ortho_height() + 0.15
+            < portrait_plain.value(48_000).ortho_height(),
+        "portrait with subtitles should adapt to wider 3D viewport: {} vs {}",
+        portrait_subs.value(48_000).ortho_height(),
+        portrait_plain.value(48_000).ortho_height()
+    );
+}
+
+#[test]
+fn auto_fit_accepts_booleans_and_modes_and_rejects_conflicting_fit_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("track.wav"), b"").unwrap();
+    for mode in [json!(false), json!(true), json!("off"), json!("global"), json!("per_cue")] {
+        let proj = json!({
+            "version": 1,
+            "source": { "path": "track.wav" },
+            "output": { "path": "out.mp4" },
+            "scene": { "auto_fit": mode, "fit_margin": 1.08 }
+        });
+        assert!(read(temp.path(), &proj).is_ok(), "mode {mode} failed");
+    }
+    let bad_margin = json!({
+        "version": 1,
+        "source": { "path": "track.wav" },
+        "output": { "path": "out.mp4" },
+        "scene": { "fit_margin": 2.0 }
+    });
+    assert!(read(temp.path(), &bad_margin).is_err());
+
+    let conflict = json!({
+        "version": 1,
+        "source": { "path": "track.wav" },
+        "output": { "path": "out.mp4" },
+        "timeline": [{ "at": "00:00", "camera": { "view": "back", "height": 1.8, "fit": true } }]
+    });
+    assert!(read(temp.path(), &conflict).is_err());
+
+    let pov_fit = json!({
+        "version": 1,
+        "source": { "path": "track.wav" },
+        "output": { "path": "out.mp4" },
+        "timeline": [{ "at": "00:00", "camera": { "view": "listener", "fit": true } }]
+    });
+    assert!(read(temp.path(), &pov_fit).is_err());
 }

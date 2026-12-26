@@ -367,6 +367,11 @@ fn regions(p: Pose, aspect: f32, card: f32, player: Option<(f32, f32)>) -> (Plan
     (Plane::flat(floating, aspect), scene)
 }
 
+#[cfg(all(video_export, feature = "master-export"))]
+pub(crate) fn scene_uv_for_video(pose: Pose, card: f32, aspect: f32) -> Rect {
+    regions(pose, aspect, card, None).1
+}
+
 impl Frame {
     #[cfg(test)]
     pub fn new(

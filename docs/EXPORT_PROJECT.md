@@ -107,7 +107,7 @@ ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM
 | --- | --- |
 | `camera.view` | `iso`、`top`、`back`、`front`、`side` 为外部预设。`listener` 推入第一人称。`exterior` 回到离开时的外部机位。 |
 | `azimuth`、`elevation` | 外部方位角、俯角，单位为度。方位 0° 看向听者背部，180° 看向正面。俯角范围 ±89°。 |
-| `height`、`target` | 外景取景高度 0.35 至 6，越小越近。目标 `[x,y,z]` 为世界坐标，每轴在 −2 到 2 之间。写在进出第一人称的动作中时，也用于调整外景端点。 |
+| `height`、`fit`、`target` | 外景取景高度 0.35 至 6，越小越近；或设 `fit: true` 按当前段机位、房间开关与底部字幕区自动求解满幅高度（与显式 `height` 互斥）。目标 `[x,y,z]` 为世界坐标，每轴在 −2 到 2 之间。写在进出第一人称的动作中时，也用于调整外景端点。 |
 | `yaw`、`pitch`、`roll`、`fov` | 第一人称左右、上下、侧倾和视场角。正值依次向左、向上、向右肩。`pitch` 限 ±85°，`fov` 为 45° 至 115°。 |
 | `motion` | `static` 定住，`pan` 用 `duration` 走向目标角度或构图，`orbit` 持续环绕，`sway` 周期摆动。设定视角或运动模式会接管两个角度。仅修改一个轴时保留另一个轴的运动。平移、变焦不会重启环绕。 |
 | `period`、`clockwise`、`orbit_pitch`、`sway` | 周期单位为秒。环绕默认 44 秒一圈，默认顺时针，`orbit_pitch` 是纵向幅度。摆动用 `sway: [水平角幅度, 垂直角幅度]`，其纵向周期是水平的两倍。两点转向走短弧，完整一圈请用 `orbit`。 |
@@ -132,7 +132,7 @@ ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM
 以下设置只放在顶层 `scene` 中。
 
 - `palette` 可选 `classic`、`compact`、`amber`。后两种依赖 ADM 名称，扫描整曲后隐藏全程静音的全频 BED 声道，保留每个对象和原始编号。详见[紧凑配色](MASTER_EXPORT.md#密集对象试片)。
-- `projection` 可选 `perspective` 或 `orthographic`。`auto_fit` 根据整曲外景取样统一放宽视野，保留相对缩放。紧凑配色未手动指定 `height` 或 `target` 时默认开启。需要精确控制裁切时可显式关闭。
+- `projection` 可选 `perspective` 或 `orthographic`。`auto_fit` 可选 `false`/`"off"`、`true`/`"global"`（按整曲外景取样统一放宽视野，保留相对缩放）或 `"per_cue"`（按每个外景分段独立求解满幅高度，自动扣除底部字幕占位并区分房间开关，在镜头或场景切换时平滑过渡；任一段写显式 `height` 或 `fit: false` 即可覆盖）。`fit_margin` 调节自动取景留白倍率（默认 `1.05`，范围 `1.0` 至 `1.5`）。紧凑配色未手动指定 `height`、`fit` 或 `target` 时默认使用 `global`。
 - `meters` 是电平面板，`db` 是对象读数，`plan` 是第一人称小地图，`hud` 是信息叠层。`readout` 可用 `fast` 或 `momentary`。电平面板最多容纳 22 路全频元素。母版按 9 路全频 BED 加对象数计算，超过容量请设 `"meters": false`。标注和小地图支持母版的所有分组。
 - `fade_for_lyrics` 控制遮挡嵌入式歌词或封面时的淡化。`hide_objects` 控制嵌入式显示时隐藏对象。工程不随静音淡出对象。《Dead》模板也关闭了前述两项。
 - `pixel`、`dark_screen`、`karaoke` 分别控制像素风格、深色屏幕和逐字高亮。`translation` 可用 `all`、`current`、`none`、`only`。`effect` 可用 `cut`、`type`、`wipe`、`glitch`、`dissolve`、`slide`；`subtitles_effect` 可单独为 `source.subtitles` 覆盖换句效果。

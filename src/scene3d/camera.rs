@@ -129,6 +129,9 @@ pub struct CameraState {
     listener: ListenerState,
 }
 
+#[cfg(all(video_export, feature = "master-export"))]
+pub(crate) type FitSample = (Camera, f32, ([f32; 3], [f32; 3]));
+
 impl Camera {
     /// Fit the embedded wall without changing the stored camera. The listener
     /// has the wall in front of them, so this is for the view outside.
@@ -714,25 +717,56 @@ impl Camera {
         mut self,
         views: impl Iterator<Item = Self>,
         aspect: f32,
-        (low, high): ([f32; 3], [f32; 3]),
+        bounds: ([f32; 3], [f32; 3]),
     ) -> Self {
-        let mut scale = 1.0_f32;
-        for camera in views {
-            let matrix = camera.view_projection(aspect);
-            for corner in 0..8 {
-                let point = std::array::from_fn(|axis| {
-                    if corner & (1 << axis) == 0 {
-                        low[axis]
-                    } else {
-                        high[axis]
-                    }
-                });
-                let [x, y, _] = transform(matrix, point);
-                scale = scale.max(x.abs().max(y.abs()) * 1.05);
-            }
-        }
-        self.ortho_height = (self.ortho_height * scale).min(params::MAX_ORTHO_HEIGHT);
+        let samples: Vec<_> = views.map(|camera| (camera, aspect, bounds)).collect();
+        let fitted = Self::fit_views(&samples, self.ortho_height, 1.05);
+        self.ortho_height = self.ortho_height.max(fitted);
         self
+    }
+
+    /// Solve the minimum `ortho_height` so every `(camera, aspect, bounds)`
+    /// sample fits inside `[-1 / margin, 1 / margin]` in NDC. Iterating
+    /// converges tightly under perspective projection as well as orthographic.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn fit_views(
+        samples: &[FitSample],
+        initial_height: f32,
+        margin: f32,
+    ) -> f32 {
+        let mut height = initial_height.clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
+        if samples.is_empty() {
+            return height;
+        }
+        for _ in 0..4 {
+            let mut extent = 0.0_f32;
+            for &(mut camera, aspect, (low, high)) in samples {
+                camera.ortho_height = height;
+                let matrix = camera.view_projection(aspect);
+                for corner in 0..8 {
+                    let point = std::array::from_fn(|axis| {
+                        if corner & (1 << axis) == 0 {
+                            low[axis]
+                        } else {
+                            high[axis]
+                        }
+                    });
+                    let [x, y, _] = transform(matrix, point);
+                    extent = extent.max(x.abs().max(y.abs()));
+                }
+            }
+            if !extent.is_finite() || extent <= 1e-4 {
+                break;
+            }
+            let next = (height * extent * margin)
+                .clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
+            if (next - height).abs() <= 1e-4 {
+                height = next;
+                break;
+            }
+            height = next;
+        }
+        height
     }
 
     /// Zoom by a scroll delta. Multiplicative so each notch feels the same at

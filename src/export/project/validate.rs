@@ -61,7 +61,7 @@ pub(super) fn timeline(events: &[Cue]) -> Result<(), String> {
                     ),
                     ("camera.roll", c.roll.is_some()),
                     ("camera.fov", c.fov.is_some()),
-                    ("camera.height", c.height.is_some()),
+                    ("camera.height", c.height.is_some() || c.fit.is_some()),
                     ("camera.target", c.target.is_some()),
                 ],
             )?;
@@ -144,9 +144,16 @@ fn validate_camera(c: CameraAction) -> Result<(), &'static str> {
             || c.view.is_some()
             || c.target.is_some()
             || c.height.is_some()
+            || c.fit.is_some()
             || c.fov.is_some())
     {
         return Err("motion: pan needs a destination");
+    }
+    if c.fit == Some(true) && c.height.is_some() {
+        return Err("fit: cannot combine fit: true with an explicit height");
+    }
+    if c.fit == Some(true) && (inside || c.view == Some(View::Listener)) {
+        return Err("fit: requires an exterior view");
     }
     if c.fov.is_some_and(|x| {
         !(params::MIN_LISTENER_FIELD_DEGREES..=params::MAX_LISTENER_FIELD_DEGREES).contains(&x)

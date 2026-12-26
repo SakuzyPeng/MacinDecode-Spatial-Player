@@ -245,9 +245,17 @@ pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
     let full_length =
         (job.output.start.is_none() && job.output.end.is_none()).then_some(input.frames);
     let room = room(job, input.array)?;
+    let scene = super::scene::ScenePath::compile(job, input.rate, &assets)?;
+    let camera = super::camera::CameraPath::compile(
+        job,
+        input.rate,
+        input.frames,
+        room.as_ref(),
+        &scene,
+    )?;
     let program = super::Program {
-        scene: super::scene::ScenePath::compile(job, input.rate, &assets)?,
-        camera: super::camera::CameraPath::compile(job, input.rate, input.frames, room.as_ref())?,
+        scene,
+        camera,
         controls: super::timeline::Controls::compile(&job.video, input.rate, &job.cues),
     };
     let stage = Stage {
