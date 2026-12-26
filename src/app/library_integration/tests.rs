@@ -39,7 +39,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
     if app.shell.page == shell::Page::Stage {
         app.draw_stage_column(ui, None);
         if app.scene_renderer_ready {
-            app.draw_scene(ui, None, None);
+            app.draw_scene(ui, None);
         }
         app.file_dialog(ui.ctx());
     } else {
@@ -3541,7 +3541,7 @@ fn meter_unit_switches_lfe_and_object_rows_and_scene_readouts() {
                     )),
                     ..Default::default()
                 },
-                |ui| app.draw_scene(ui, Some(&frame), None),
+                |ui| app.draw_scene(ui, Some(&frame)),
             );
             output.textures_delta.clear();
             assert_eq!(
@@ -3626,7 +3626,7 @@ fn meter_bank_frame(
             bank_rect = ui.available_rect_before_wrap();
             bank_rect.min.x = bank_rect.right() - crate::app::STAGE_BANK_WIDTH;
             let start = context.graphics(|layers| layers.get(ui.layer_id()).unwrap().next_idx().0);
-            let _ = app.draw_meter_bank(ui, Some(frame));
+            app.draw_meter_bank(ui, Some(frame));
             bank_shapes = context.graphics(|layers| {
                 layers
                     .get(ui.layer_id())
@@ -4716,7 +4716,7 @@ fn cover_only_tracks_keep_the_sidebar_art_in_every_stage_placement() {
 }
 
 #[test]
-fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_strip() {
+fn lyric_header_keeps_controls_in_one_row_with_no_metrics_below() {
     use crate::lyrics::Mode;
     let directory = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(directory.path(), true);
@@ -4751,7 +4751,7 @@ fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_st
                     )),
                     ..Default::default()
                 },
-                |ui| app.draw_scene(ui, Some(&frame), None),
+                |ui| app.draw_scene(ui, Some(&frame)),
             );
             output.textures_delta.clear();
             let labels = painted_text(&output);
@@ -4762,7 +4762,9 @@ fn lyric_header_keeps_controls_in_one_row_and_reclaims_only_the_active_metric_st
                     .find(|(s, _, _)| s == name)
                     .map(|(_, r, _)| *r)
             };
-            assert_eq!(find("OBJECTS").is_some(), mode == Mode::Off);
+            for title in ["OBJECTS", "LFE", "POSITION", "BUFFER"] {
+                assert!(find(title).is_none(), "{mode:?} {w}: {title}");
+            }
             let seat = find("Sit down").unwrap();
             for name in [menu, "..."] {
                 assert!(find(name).is_some(), "{w}: {name} {labels:?}");
@@ -4929,8 +4931,8 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
             },
             |ui| {
                 app.draw_stage_column(ui, None);
-                let meter_pair = app.draw_meter_bank(ui, None);
-                app.draw_scene(ui, None, meter_pair);
+                app.draw_meter_bank(ui, None);
+                app.draw_scene(ui, None);
             },
         );
         output.textures_delta.clear();
@@ -5158,8 +5160,8 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
             |ui| {
                 ui.input_mut(|i| i.smooth_scroll_delta.y = scroll);
                 app.draw_stage_column(ui, None);
-                let meter_pair = app.draw_meter_bank(ui, None);
-                app.draw_scene(ui, None, meter_pair);
+                app.draw_meter_bank(ui, None);
+                app.draw_scene(ui, None);
             },
         );
         output.textures_delta.clear();
@@ -5355,8 +5357,8 @@ fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank()
                     },
                     |ui| {
                         app.draw_stage_column(ui, None);
-                        let meter_pair = app.draw_meter_bank(ui, Some(&frame));
-                        app.draw_scene(ui, Some(&frame), meter_pair);
+                        app.draw_meter_bank(ui, Some(&frame));
+                        app.draw_scene(ui, Some(&frame));
                     },
                 );
                 output.textures_delta.clear();

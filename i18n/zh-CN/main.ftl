@@ -82,20 +82,8 @@ camera-view = 视角
 camera-to-perspective = 切换到透视投影
 camera-to-orthographic = 切换到正交投影
 
-## 舞台上方的指标条。
+## 解码器状态。
 
-metric-objects = 对象
-metric-presentation = 呈现 { $index }
-metric-lfe = LFE
-metric-lfe-channel = 声道 0
-metric-position = 位置
-metric-position-ready = 就绪
-metric-position-wait = 等待
-metric-oamd-pending = 等待 OAMD
-metric-updates = 帧内更新 { $count } 次
-metric-buffer = 缓冲
-metric-buffer-offline = 场景 FIFO 未运行
-metric-buffer-frames = { $buffered } / { $capacity } 帧
 phase-unavailable = 不可用
 phase-idle = 空闲
 phase-opening = 正在打开

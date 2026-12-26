@@ -365,8 +365,8 @@ fn screens() {
                 |ui| {
                     if app.shell.page == shell::Page::Stage {
                         app.draw_stage_column(ui, None);
-                        let meter_pair = app.draw_meter_bank(ui, mirror.as_ref());
-                        app.draw_scene(ui, None, meter_pair);
+                        app.draw_meter_bank(ui, mirror.as_ref());
+                        app.draw_scene(ui, None);
                     } else {
                         app.draw_rail(ui);
                         app.draw_playback_bar(ui, None);

@@ -65,7 +65,7 @@ impl Stage {
             |ui| {
                 app.read_keys(ui.ctx());
                 app.draw_stage_column(ui, frame.as_ref());
-                app.draw_scene(ui, frame.as_ref(), None);
+                app.draw_scene(ui, frame.as_ref());
             },
         );
         output.textures_delta.clear();

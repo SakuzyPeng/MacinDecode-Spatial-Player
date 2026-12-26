@@ -83,20 +83,8 @@ camera-view = View
 camera-to-perspective = Switch to perspective projection
 camera-to-orthographic = Switch to orthographic projection
 
-## The metric strip above the stage.
+## Decoder status.
 
-metric-objects = Objects
-metric-presentation = presentation { $index }
-metric-lfe = LFE
-metric-lfe-channel = Channel 0
-metric-position = Position
-metric-position-ready = READY
-metric-position-wait = WAIT
-metric-oamd-pending = OAMD pending
-metric-updates = { $count } in-frame updates
-metric-buffer = Buffer
-metric-buffer-offline = Scene FIFO offline
-metric-buffer-frames = { $buffered } / { $capacity } frames
 phase-unavailable = Unavailable
 phase-idle = Idle
 phase-opening = Opening

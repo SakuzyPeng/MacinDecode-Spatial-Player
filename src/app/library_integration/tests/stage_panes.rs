@@ -13,7 +13,7 @@ fn escape() -> Event {
 }
 
 #[test]
-fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
+fn the_scene_starts_at_the_toolbar_and_the_sidebar_follows_the_meter_grid() {
     use crate::app::STAGE_BANK_WIDTH;
     use crate::scene_view::{ObjectView, SceneViewMirror};
     let dir = tempfile::tempdir().unwrap();
@@ -61,8 +61,8 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
             .native_pixels_per_point = Some(scale);
         let mut output = ctx.run_ui(raw, |ui| {
             app.draw_stage_column(ui, frame.as_ref());
-            let pair = app.draw_meter_bank(ui, frame.as_ref());
-            app.draw_scene(ui, frame.as_ref(), pair);
+            app.draw_meter_bank(ui, frame.as_ref());
+            app.draw_scene(ui, frame.as_ref());
         });
         output.textures_delta.clear();
         let bank_left = if app.meter_bank_open {
@@ -70,38 +70,23 @@ fn scene_metrics_align_to_two_meter_rows_and_leave_room_for_sparse_sources() {
         } else {
             width
         };
-        let line = metric_rule(&output, bank_left, scale, channels);
         check_table_rules(&output, bank_left, height, scale, channels);
-        for title in [
-            tr::metric_objects(),
-            tr::metric_lfe(),
-            tr::metric_position(),
-            tr::metric_buffer(),
-        ] {
-            let r = visible_label(&output, &title.to_uppercase());
-            assert!(r.top() >= shell::TOP_BAND && r.bottom() < line);
-        }
-        let texts = painted_text(&output);
-        let mut buffer = texts
+        let scene = output
+            .shapes
             .iter()
-            .filter(|(_, r, _)| {
-                r.center().x > shell::CONTROL_WIDTH + 0.75 * (bank_left - shell::CONTROL_WIDTH)
-                    && r.center().x < bank_left
-                    && (shell::TOP_BAND..line).contains(&r.center().y)
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == crate::theme::STAGE
+                        && (r.rect.left() - shell::CONTROL_WIDTH).abs() < 1.
+                        && (r.rect.right() - bank_left).abs() < 1. =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
             })
-            .collect::<Vec<_>>();
-        buffer.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
-        assert_eq!(buffer.len(), 3, "{channels}: {buffer:?}");
-        assert!(
-            buffer
-                .windows(2)
-                .all(|v| v[0].1.bottom() <= v[1].1.top() + 0.5),
-            "{buffer:?}"
-        );
-        assert!(
-            buffer.last().unwrap().1.bottom() <= line + 0.5,
-            "{buffer:?}"
-        );
+            .expect("the scene spans the centre column");
+        assert!((scene.top() - shell::TOP_BAND).abs() < 1., "{scene:?}");
+        assert!((scene.bottom() - height).abs() < 1., "{scene:?}");
     }
 }
 
@@ -145,40 +130,6 @@ fn check_table_rules(
             );
         }
     }
-}
-
-fn metric_rule(output: &egui::FullOutput, bank_left: f32, scale: f32, channels: u64) -> f32 {
-    let mut rules = output
-        .shapes
-        .iter()
-        .filter_map(|s| {
-            let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape else {
-                return None;
-            };
-            (a.y > shell::TOP_BAND && (a.y - b.y).abs() < 0.01 && b.x - a.x > 190.)
-                .then_some((a.x, a.y))
-        })
-        .collect::<Vec<_>>();
-    rules.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let line = rules
-        .iter()
-        .find(|(x, _)| (*x - shell::CONTROL_WIDTH).abs() < 1.)
-        .unwrap()
-        .1;
-    assert!(line < shell::TOP_BAND + 117.);
-    if channels >= 3 {
-        let second = rules
-            .iter()
-            .filter(|(x, _)| *x >= bank_left)
-            .nth(1)
-            .unwrap()
-            .1;
-        assert!(
-            (line - second).abs() * scale <= 0.51,
-            "{channels} channels: {line} vs {second}"
-        );
-    }
-    line
 }
 
 fn art(frame: &egui::FullOutput) -> egui::Rect {
@@ -901,21 +852,16 @@ fn queue_layout(
     app: &mut PlayerApp,
     ctx: &egui::Context,
     has_frame: bool,
-) -> (Vec<f32>, Option<f32>, egui::Rect) {
+) -> (Vec<f32>, egui::Rect) {
     let frame = app.read_stage();
     assert_eq!(frame.is_some(), has_frame);
-    let mut pair = None;
     let raw = crate::ui_kit::tests::window(egui::vec2(1512., 871.), 2.);
     let mut output = ctx.run_ui(raw, |ui| {
         app.draw_stage_column(ui, frame.as_ref());
-        pair = app.draw_meter_bank(ui, frame.as_ref());
+        app.draw_meter_bank(ui, frame.as_ref());
     });
     output.textures_delta.clear();
-    (
-        column_rules(&output),
-        pair,
-        visible_label(&output, "surround"),
-    )
+    (column_rules(&output), visible_label(&output, "surround"))
 }
 
 #[test]
@@ -963,7 +909,6 @@ fn changing_tracks_keeps_the_grid_until_the_next_layout_is_presented() {
             assert_eq!(next, wide);
         } else {
             assert_ne!(next.0, wide.0);
-            assert_ne!(next.1, wide.1);
             assert_ne!(next, empty);
         }
         assert_eq!(queue_layout(&mut app, &ctx, true), next);
@@ -972,7 +917,7 @@ fn changing_tracks_keeps_the_grid_until_the_next_layout_is_presented() {
 
 #[test]
 #[cfg(feature = "decode")]
-fn seeking_holds_the_queue_and_metric_grid_without_replaying_an_old_frame() {
+fn seeking_holds_the_queue_and_meter_grid_without_replaying_an_old_frame() {
     use crate::app::transport::TransportAction;
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = apac_queue(dir.path());
@@ -982,7 +927,6 @@ fn seeking_holds_the_queue_and_metric_grid_without_replaying_an_old_frame() {
     publish_layout(&app, channels);
     let before = queue_layout(&mut app, &ctx, true);
     assert_ne!(before.0, empty.0);
-    assert!(before.1.is_some());
     for action in [
         TransportAction::Forward,
         TransportAction::Forward,
@@ -1534,8 +1478,8 @@ fn stage_camera_group_centres_on_the_scene_between_translated_controls() {
                         },
                         |ui| {
                             app.draw_stage_column(ui, None);
-                            let pair = app.draw_meter_bank(ui, None);
-                            app.draw_scene(ui, None, pair);
+                            app.draw_meter_bank(ui, None);
+                            app.draw_scene(ui, None);
                         },
                     );
                     out.textures_delta.clear();

@@ -34,11 +34,6 @@ fn meter_line(body: Rect, pitch: f32, row: f32, scale: f32) -> f32 {
     body.top().round_to_pixels(scale).round_ui() + row * pitch.round_ui()
 }
 
-pub(super) fn meter_pair(body: Rect, count: usize, scale: f32) -> Option<f32> {
-    (count >= 2)
-        .then(|| meter_line(body, meter_pitch(body.height(), count), 2., scale) - body.top())
-}
-
 /// The left column uses the stationary meter grid. Never move playback
 /// controls when the meter list scrolls or the stream has very few objects.
 #[derive(Clone, Copy)]

@@ -223,7 +223,6 @@ fn several_arguments_land_in_their_own_places() {
         tr::device_too_small(4, 9),
         "Needs 9 dynamic objects; endpoint provides 4"
     );
-    assert_eq!(tr::metric_buffer_frames(3, 8), "3 / 8 frames");
     assert_eq!(
         tr::decoder_buffering(120, 300),
         "Decoder buffered 120 / 300 ms"

@@ -259,8 +259,6 @@ object's position is drawn live. The camera group stays centred. When space runs
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
-With lyrics off, the four metrics below the toolbar follow the height of the first two meter rows, with a
-height limit to leave room for the scene on tracks with few channels. Hover over a metric for the full reading.
 In a narrow window with the
 lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
 the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
@@ -550,8 +548,7 @@ object's azimuth and elevation. With the system set to reduce motion, the view c
 ## Lyrics and covers
 
 The scene title row groups the counters, lyrics menu, export and recenter controls. At narrow
-widths the counters move into **…**. Showing lyrics or album details on stage hides the
-**OBJECTS**, **LFE**, **POSITION** and **BUFFER** strip. The first track with lyrics opens
+widths the counters move into **…**. The first track with lyrics opens
 in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
 
 Click the current layout name for quick display and timing controls. Choose **Panel** or
