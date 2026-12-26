@@ -2993,12 +2993,12 @@ impl PlayerApp {
                     0.0
                 };
             #[cfg(video_export)]
-            let export = scene_button_space(ui, &tr::scene_export_short());
+            let export = scene_button_space(ui, &tr::scene_export());
             #[cfg(not(video_export))]
             let export = 0.0;
-            let panel = scene_button_space(ui, &tr::scene_panel());
+            let lyrics = tr::lyrics_title();
+            let panel = scene_button_space(ui, &lyrics);
             let actions = right + export + panel + gap;
-            let lyric_width = scene_button_space(ui, &self.lyric_menu_name());
             let centre = ui.max_rect().center().x;
             let left = centre - ui.next_widget_position().x;
             let free = ui.max_rect().right() - centre;
@@ -3006,15 +3006,9 @@ impl PlayerApp {
             // keep the views and offer the rest in the View menu.
             let groups = [true, false].map(|full| (Self::camera_tools_width(ui, full), full));
             let place = |left: f32| {
-                groups.into_iter().find_map(|(tools, full)| {
+                groups.into_iter().find(|(tools, _)| {
                     let wing = tools / 2. + gap;
-                    if left >= wing && free >= wing + actions + lyric_width {
-                        Some((tools, full, false))
-                    } else if left >= wing + lyric_width && free >= wing + actions {
-                        Some((tools, full, true))
-                    } else {
-                        None
-                    }
+                    left >= wing && free >= wing + actions
                 })
             };
             let camera_fits = camera_available && width >= 580.;
@@ -3040,23 +3034,16 @@ impl PlayerApp {
             overflow |= counters.0 != silent;
             let left = centre - ui.next_widget_position().x;
             let camera = camera_fits.then(|| place(left)).flatten();
-            let lyric_left = camera.is_some_and(|(_, _, before)| before);
-            if lyric_left {
-                self.lyric_menu(ui);
-            }
-            if let Some((tools, full, _)) = camera {
+            if let Some((tools, full)) = camera {
                 ui.add_space((centre - tools / 2. - ui.next_widget_position().x).max(0.));
                 self.draw_camera_tools(ui, full);
             }
-            if !lyric_left {
-                self.lyric_menu(ui);
-            }
             let inline_panel = ui.available_width() >= right + export + panel;
-            let inline_camera = camera.is_some_and(|(_, full, _)| full);
+            let inline_camera = camera.is_some_and(|(_, full)| full);
             if inline_panel
                 && ui
-                    .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
-                    .on_hover_text(tr::scene_panel_hint())
+                    .add(egui::Button::new(&lyrics).selected(self.lyrics.open))
+                    .on_hover_text(tr::lyrics_title_hint())
                     .clicked()
             {
                 self.lyrics.open = !self.lyrics.open;
@@ -3076,18 +3063,12 @@ impl PlayerApp {
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
-                let label = if ui.available_width()
-                    >= right + scene_button_space(ui, &tr::scene_export())
-                {
-                    tr::scene_export()
-                } else {
-                    tr::scene_export_short()
-                };
                 if ui
                     .add_enabled(
                         open || self.decoder.snapshot().metrics().is_some(),
-                        egui::Button::new(label).selected(open),
+                        egui::Button::new(tr::scene_export()).selected(open),
                     )
+                    .on_hover_text(tr::export_video())
                     .clicked()
                 {
                     self.toggle_export();
@@ -3107,9 +3088,7 @@ impl PlayerApp {
                     }
                     let recenter = recenter && !inline_recenter;
                     let camera = camera_available && !inline_camera;
-                    if !inline_panel
-                        && menu::choice(ui, &tr::scene_panel(), self.lyrics.open).clicked()
-                    {
+                    if !inline_panel && menu::choice(ui, &lyrics, self.lyrics.open).clicked() {
                         self.lyrics.open = !self.lyrics.open;
                         ui.close();
                     }

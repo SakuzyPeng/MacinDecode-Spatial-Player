@@ -1,5 +1,4 @@
-//! The inspector and toolbar edit the same preferences and playback cursor.
-//! Opening either must never switch the track or start a second lyrics clock.
+//! The stage lyrics panel shares the playing track and its lyrics clock.
 use super::{Loader, Picker, PlayerApp, egui};
 use crate::app::{
     pages, panel, settings_rows as rows,
@@ -7,11 +6,11 @@ use crate::app::{
 };
 use crate::i18n::tr;
 use crate::lyrics::{self, Assets, Lift, LyricsDocument, Mode, Style, Translation};
-use crate::ui_kit::{self, BadgeTone, BannerTone, menu};
+use crate::ui_kit::{self, BadgeTone, BannerTone};
 use std::path::{Path, PathBuf};
 
 use crate::theme;
-use egui::{Rect, Sense, vec2};
+use egui::{Rect, vec2};
 use rows::Style as ButtonStyle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -22,11 +21,6 @@ pub(super) enum Tab {
     Source,
 }
 const WIDTH: f32 = 368.;
-/// The quick controls under the toolbar's button: the inspector without its
-/// line, so that their rows are the same.
-const QUICK_WIDTH: f32 = WIDTH - 1.;
-/// Half of the 93 pt dock, as every row of a footer.
-const DOCK_ROW: f32 = 46.;
 const OFFSET_LIMIT: i32 = 600_000;
 
 impl PlayerApp {
@@ -115,7 +109,7 @@ impl PlayerApp {
                         Tab::Display => {
                             panel::section(ui, &tr::lyrics_display_surface());
                             let style = &mut self.preferences.lyrics.style;
-                            style.display_controls(ui, None, false);
+                            style.display_controls(ui, None);
                             if let Some(label) = presets(ui, style) {
                                 self.lyrics.notify(ui.ctx(), BadgeTone::Success, move || {
                                     tr::lyrics_preset_applied(label())
@@ -259,69 +253,6 @@ impl PlayerApp {
         self.set_lyric_offset(offset);
     }
 
-    pub(in crate::app) fn lyric_menu_name(&self) -> String {
-        let assets = self.display_assets();
-        let style = self.preferences.lyrics.style;
-        if assets.is_some_and(|a| a.lyrics.is_some()) {
-            match style.mode {
-                Mode::Off => tr::lyrics_mode_off(),
-                Mode::Subtitles => tr::lyrics_mode_subtitles(),
-                Mode::Screen => tr::lyrics_mode_screen(),
-                Mode::Wall => tr::lyrics_menu_wall(),
-                Mode::Page => tr::lyrics_title(),
-            }
-        } else if assets.is_some_and(|a| a.art.is_some()) && style.cover_on_stage() {
-            tr::lyrics_menu_album()
-        } else {
-            tr::lyrics_title()
-        }
-    }
-
-    pub(in crate::app) fn lyric_menu(&mut self, ui: &mut egui::Ui) {
-        let assets = self.current_assets().cloned();
-        let button = ui
-            .button(self.lyric_menu_name())
-            .on_hover_text(tr::lyrics_quick_controls());
-        // The inspector's own rows, ruled to the edges.
-        menu::panel(&button, QUICK_WIDTH, |ui| {
-            ui_kit::compact_controls(ui);
-            ui.spacing_mut().item_spacing.y = 0.;
-            let title = rows::band(ui, DOCK_ROW);
-            rows::text(ui, title, &tr::lyrics_title(), theme::TEXT);
-            let (status, colour) = source_status(&self.lyrics.load);
-            ui.painter().text(
-                title.right_center() - vec2(10., 0.5),
-                egui::Align2::RIGHT_CENTER,
-                status,
-                egui::FontId::proportional(11.5),
-                colour,
-            );
-            let style = &mut self.preferences.lyrics.style;
-            // 46 pt choices with the inset of the text above them.
-            let modes = rows::ruled_band(ui, 46. + 16., theme::RULE_SOFT);
-            style.mode_buttons(&mut rows::child(ui, modes.shrink2(vec2(10., 8.))), false);
-            style.display_controls(ui, None, true);
-            if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
-                self.lyric_sync(ui, doc);
-            }
-            let (footer, _) = ui.allocate_exact_size(vec2(QUICK_WIDTH, DOCK_ROW), Sense::hover());
-            let label = tr::lyrics_full_panel();
-            let open =
-                Rect::from_center_size(footer.center(), vec2(pages::button_width(ui, &label), 30.));
-            let open = open.translate(vec2(footer.right() - 10. - open.right(), 0.));
-            if pages::button(ui, open, &label, true, true).clicked() {
-                self.lyrics.open = true;
-                ui.close();
-                ui.ctx().request_repaint();
-            }
-            if let Some(a) = &assets {
-                let file = footer.with_max_x(open.left() - 2.);
-                let song = &self.lyrics.load.path;
-                origin(ui, file, a, song, &self.preferences.lyrics);
-            }
-        });
-    }
-
     fn lyric_source(&mut self, ui: &mut egui::Ui) {
         panel::section(ui, &tr::lyrics_source_sync());
         let song = self.lyrics.load.path.clone();
@@ -432,19 +363,6 @@ impl PlayerApp {
             return true;
         }
         false
-    }
-
-    fn lyric_sync(&mut self, ui: &mut egui::Ui, doc: &LyricsDocument) {
-        let row = rows::band(ui, DOCK_ROW);
-        if !doc.timed {
-            panel::inline(ui, row.shrink2(vec2(10., 0.)), |ui| {
-                plain_pager(ui, &mut self.lyrics.page, doc.lines.len());
-            });
-            return;
-        }
-        let mut offset = self.lyric_offset();
-        offset_row(ui, row, doc, &mut offset);
-        self.set_lyric_offset(offset);
     }
 }
 
@@ -761,7 +679,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         for mut offset in [0, OFFSET_LIMIT, -OFFSET_LIMIT] {
-            let row = Rect::from_min_size(egui::Pos2::ZERO, vec2(QUICK_WIDTH, DOCK_ROW));
+            let row =
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(WIDTH - 1., (BOTTOM_BAND - 1.) / 2.));
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui_kit::compact_controls(ui);
                 offset_row(ui, row, &doc, &mut offset);

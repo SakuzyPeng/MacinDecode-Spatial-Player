@@ -52,8 +52,8 @@ and can receive [OSC `/ypr` from external trackers](docs/MANUAL.en.md#osc-head-t
 - **Fix tags and keep favourites.** Correct a wrong or missing tag in the player; the edit lives in the
   library and the audio file is never written. Songs, albums and artists can be favourites. Both survive
   renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).
-- **Watch the scene in 3D.** Every audio object moves in space as playback advances, from any angle
-  you like. One dBFS / LUFS-M button controls the scene and meter readings for all objects and LFE channel 0.
+- **Watch the scene in 3D.** Follow each audio object from any angle. Click **Meters** to open the meter bank.
+  One dBFS / LUFS-M switch controls the scene and meter readings for all objects and LFE channel 0.
 - **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one click, so you can
   tell a file problem from a device problem.
 - **Play the built-in demo.** Click the **Built-in demo** tile on the Albums page and something is playing without a file of
@@ -75,15 +75,15 @@ For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker
 
 ## Lyrics and covers
 
-Play a track with lyrics to see the current line and its translation below the scene. Open
-**Subtitles** in the scene toolbar to switch to a 3D screen, a lyric wall or a lyrics-only page.
-Choose **Panel** to adjust appearance and timing, or drop a lyrics file onto the stage.
+Play a track with lyrics to see the current line and its translation below the scene. Click **Lyrics** in the scene toolbar
+to switch to a 3D screen, a lyric wall or a lyrics-only page and adjust appearance and timing in the side panel.
+Drop a lyrics file onto the stage to link it to the current track.
 Video export can include both lyrics and artwork.
 See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
 
 ## Exporting the object view
 
-Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, then trim the range. Use **Scene** for framing, **Color & HDR** for brightness and **Output** for format and audio presets. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
+Open a track or the built-in demo and choose **Export** in the scene toolbar. Drag and zoom the preview, then trim the range. Use **Scene** for framing, **Color & HDR** for brightness and **Output** for format and audio presets. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
 
 | Video format | Color | Binaural audio options |
 |---|---|---|

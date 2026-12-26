@@ -1,8 +1,9 @@
-## Lyrics: the scene header menu, the Lyrics Inspector, the stage's context
+## Lyrics: the stage toolbar, the lyrics panel, the stage context
 ## menu, notices and the drop overlay (src/lyrics/style.rs, src/app/lyric_ui*).
 ## Typeface names (Fusion Pixel, Noto Sans) are names and stay as they are.
 
 lyrics-title = Lyrics
+    .hint = Show or hide the lyrics panel
 lyrics-off = Off
 
 ## Display modes.
@@ -19,11 +20,6 @@ lyrics-mode-wall = Wall
     .hint = Full display in the 3D scene
 lyrics-mode-page = Page
     .hint = Full page without the 3D scene
-# The scene header button names the mode in use.
-lyrics-menu-wall = Lyrics Wall
-lyrics-menu-album = Album
-lyrics-quick-controls = Lyrics quick controls
-lyrics-full-panel = Full panel →
 
 ## Display and surface.
 

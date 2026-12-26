@@ -352,7 +352,7 @@ through `app::dialog`, an `egui::Modal` laid out on the column and row lines of 
 `ui_kit::menu`, whose border lies on the lines around the trigger (`menu::ruled`, `menu::columns`,
 `settings_rows::dropdown`) — don't open an `egui::Popup::menu` or `context_menu` directly. An on/off
 setting is a sliding switch at the end of its row or cell, turned by a press anywhere in it: `Setting::switch`
-on the settings page, `panel::toggle` in the lyric panels and the export inspector (`panel::toggles` for two to
+on the settings page, `panel::toggle` in the lyrics panel and the export inspector (`panel::toggles` for two to
 a row).
 
 The settings page is arranged by `app::settings_window::form` (`settings_form` elsewhere), not by the rows and cells

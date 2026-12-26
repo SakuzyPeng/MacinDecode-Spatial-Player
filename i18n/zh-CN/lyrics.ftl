@@ -1,7 +1,8 @@
-## 歌词：场景标题栏菜单、歌词检查器、舞台右键菜单、提示和拖放提示
+## 歌词：舞台工具栏、歌词面板、舞台右键菜单、提示和拖放提示
 ## （src/lyrics/style.rs、src/app/lyric_ui*）。字体名（Fusion Pixel、Noto Sans）不翻译。
 
 lyrics-title = 歌词
+    .hint = 显示或隐藏歌词面板
 lyrics-off = 关
 
 ## 显示模式。
@@ -18,11 +19,6 @@ lyrics-mode-wall = 墙面
     .hint = 在 3D 场景中完整显示
 lyrics-mode-page = 整页
     .hint = 不显示 3D 场景的整页显示
-# 场景标题栏按钮显示当前模式。
-lyrics-menu-wall = 歌词墙
-lyrics-menu-album = 专辑
-lyrics-quick-controls = 歌词快捷设置
-lyrics-full-panel = 完整面板 →
 
 ## 显示与表面。
 

@@ -38,4 +38,4 @@ stage-tab-track = 曲目
 stage-tab-queue = 队列
 stage-tab-stream = 码流
 stage-tab-diagnostics = 诊断
-stage-meter-toggle = 表带
+stage-meter-toggle = 电平

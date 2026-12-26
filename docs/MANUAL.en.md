@@ -265,9 +265,9 @@ again, click **×** or press `Esc` to return to the large cover.
   version, the system and the compiled features, ready to paste into a bug report.
 
 The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
-and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
+and the yaw), sit down / stand up, the reference-frame counts, **Lyrics**, **Meters**, **Export**, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
-object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Panel** and **Recenter** can also move into the menu.
+object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Lyrics** and **Recenter** can also move into the menu.
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
@@ -559,12 +559,10 @@ object's azimuth and elevation. With the system set to reduce motion, the view c
 
 ## Lyrics and covers
 
-The scene title row groups the counters, lyrics menu, export and recenter controls. At narrow
-widths the counters move into **…**. The first track with lyrics opens
-in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
+The first track with lyrics opens in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
 
-Click the current layout name for quick display and timing controls. Choose **Panel** or
-**Full panel →** to adjust settings beside the live stage. Narrow windows temporarily hide
+Click **Lyrics** in the scene toolbar to open the side panel. Click it again to close it.
+Narrow windows temporarily hide
 the meter bank first, then the left sidebar. Closing the inspector restores them.
 Use **Look** for layout and cover options, **Type** for typography and motion, and **Source** for linked files and the lyrics folder. The fixed dock shows current and next timed cues and the offset. Plain text gets line controls. When lyrics are absent, use the dock to link a file or reload.
 **Quick presets** offers minimal subtitles, a slate niche and an immersive page.
@@ -572,9 +570,9 @@ Use **Look** for layout and cover options, **Type** for typography and motion, a
 It keeps your file links and lyrics folder.
 
 **For tracks with artwork and no lyrics**, the cover appears in the stage sidebar by default.
-Open **Lyrics** in the scene title row and choose **Subtitles → Cover on wall** or
+Open **Lyrics → Look** and choose **Subtitles → Cover on wall** or
 **Screen → Cover on screen** to center the cover, title and artist on the display. You can
-also enable **Album cover** in **Wall** or **Page**. The menu then reads **Album**.
+also enable **Album cover** in **Wall** or **Page**.
 The subtitle band disappears, freeing up space for the scene.
 Lyrics return in the selected layout on the next track that has them. Tracks with neither
 lyrics nor artwork keep the object view.
@@ -599,7 +597,7 @@ When artwork is missing or hidden, each line and its translation are centered ac
 **Page** centers the cover, title and artist together vertically. They fill the middle of the page when there are no lyrics.
 With lyrics, the group is centered in the left column or, on a narrow page, in the space above the lyrics.
 
-Choose where to show artwork on stage in the layout menu or **Panel**. The sidebar keeps its copy.
+Choose where to show artwork on stage under **Lyrics → Look**. The sidebar keeps its copy.
 Click either cover to enlarge it. **Page** remembers its own **Album cover** setting.
 It controls only the copy on the lyrics page. The sidebar cover stays visible.
 In other layouts, turning off **Album cover** hides both copies.
@@ -641,7 +639,7 @@ looks for cover, folder, front or album images beside the track.
 
 ### Source and timing
 
-Open **Panel → Source**. The player uses the first available source in this order.
+Open **Lyrics → Source**. The player uses the first available source in this order.
 
 1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
 2. Embedded MP4 lyrics.
@@ -658,7 +656,7 @@ the offset in the lyrics file and **Effective** shows the sum. Click **Align nex
 as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
-Lines without word timing light up together. Browse plain text with **Line** in the menu,
+Lines without word timing light up together. Browse plain text with **Line** at the bottom of the lyrics panel,
 scroll over **Wall** or **Page**, or hold Alt or Option while scrolling over the object scene.
 Plain text stays on the selected line.
 
@@ -1440,11 +1438,11 @@ longer. A decode failure mid-track reports the access unit and time.
 
 ## Exporting the object view
 
-On Apple silicon Macs and Windows x64, open a track or the built-in demo and click **Export Video…** in the
+On Apple silicon Macs and Windows x64, open a track or the built-in demo and click **Export** in the
 scene toolbar to open the export window. Export runs offline with its own decoder, so it does not disturb
 playback and needs no audio device.
 
-**Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
+**Keep the export window open until the export finishes.** Closing the window or clicking **Export**
 again in the scene toolbar cancels the running export.
 
 The preview header shows the title, output format and available HDR headroom. Below the picture are transport controls, the trim rail and the range readouts. Narrow windows place the camera graph and some trim controls on a separate row.

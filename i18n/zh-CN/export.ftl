@@ -201,5 +201,5 @@ export-settings = 导出设置
 export-file = 输出文件
 export-projection = 投影方式
 export-view-presets = 预设视角
-export-meter-position = 表带位置
+export-meter-position = 电平表位置
 export-meter-unit = 电平单位
