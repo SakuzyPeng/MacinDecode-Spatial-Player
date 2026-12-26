@@ -1,0 +1,134 @@
+use super::*;
+use crate::export::config::{self, AudioMode};
+use serde_json::{Value, json};
+
+fn example(root: &Path) -> Value {
+    fs::write(root.join("音源.wav"), b"pending media probe").unwrap();
+    json!({
+        "version":1,
+        "source":{"path":"音源.wav"},
+        "output":{"path":"out.mp4"},
+        "timeline":[{"at":"00:20.000","camera":{"view":"top","duration":3},
+            "head":{"yaw":60,"duration":1},"binaural":{"follow":1.0,"duration":2}}]
+    })
+}
+fn read(root: &Path, project: &Value) -> Result<Resolved, String> {
+    let path = root.join("project.json");
+    fs::write(&path, serde_json::to_vec(project).unwrap()).unwrap();
+    resolve(&path)
+}
+
+#[test]
+fn schema_matches_the_parser() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/export-project.schema.json");
+    let schema = model::schema();
+    if std::env::var_os("MACINDECODE_UPDATE_PROJECT_SCHEMA").is_some() {
+        fs::write(
+            &root,
+            format!("{}\n", serde_json::to_string_pretty(&schema).unwrap()),
+        )
+        .unwrap();
+    }
+    let checked: Value = serde_json::from_slice(&fs::read(root).unwrap()).unwrap();
+    assert_eq!(schema, checked, "regenerate with --project-schema");
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(
+        schema["definitions"]["FollowAction"]["properties"]["follow"]["maximum"],
+        1.
+    );
+}
+
+#[test]
+fn explicit_inheritance_is_read_only_and_project_values_win() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let settings = root.join("settings.json");
+    let json=br#"{"version":3,"preferences":{"video_export":{"hdr":true,"fps":30,"motion":"Static","peak":400}}}"#;
+    fs::write(&settings, json).unwrap();
+    let mut doc = example(root);
+    let builtin = read(root, &doc).unwrap();
+    assert_eq!(builtin.source.path, root.join("音源.wav"));
+    assert_eq!(builtin.output.path, root.join("out.mp4"));
+    assert_eq!(builtin.video.fps, 60);
+    assert!(!builtin.video.hdr);
+    doc["inherit"] = json!("settings.json");
+    doc["video"] = json!({"fps":120,"hdr":false});
+    let got = read(root, &doc).unwrap();
+    assert_eq!(got.video.fps, 120);
+    assert!(!got.video.hdr);
+    assert_eq!(got.video.peak, 400);
+    assert_eq!(got.video.motion, config::Motion::Static);
+    assert_eq!(fs::read(settings).unwrap(), json);
+}
+
+#[test]
+fn refuse_invalid_settings_or_ambiguous_events_before_rendering() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut doc = example(root);
+    doc["video"] = json!({"fps":24});
+    let bad = |doc: &Value, key: &str| {
+        let error = read(root, doc).unwrap_err();
+        assert!(error.contains(key), "{error}");
+    };
+    bad(&doc, "video.fps");
+    doc["video"] = json!({"fps":30});
+    doc["inherit"] = json!("typo.json");
+    bad(&doc, "inherit");
+    doc.as_object_mut().unwrap().remove("inherit");
+    doc["timeline"][0]["camera"]["viev"] = json!("iso");
+    bad(&doc, "viev");
+    for (timeline, key) in [
+        (
+            json!([{"at":"00:20","head":{"yaw":40}},{"at":"00:20.0","head":{"yaw":80}}]),
+            "head.yaw",
+        ),
+        (
+            json!([{"at":"00:60","camera":{"view":"top"}}]),
+            "timeline[0].at",
+        ),
+        (
+            json!([{"at":"00:10","camera":{"easing":"linear"}}]),
+            "target",
+        ),
+        (
+            json!([{"at":"00:12","scene":{"room":true}},{"at":"00:11","scene":{"room":false}}]),
+            "timeline[1].at",
+        ),
+        (
+            json!([{"at":"00:00","binaural":{"follow":30}}]),
+            "binaural.follow",
+        ),
+        (json!([{"at":"00:01","head":{"pitch":95}}]), "head.pitch"),
+        (
+            json!([{"at":"00:00","camera":{"motion":"orbit","period":0}}]),
+            "camera.period",
+        ),
+    ] {
+        doc["timeline"] = timeline;
+        bad(&doc, key);
+    }
+    doc["timeline"] = json!([]);
+    fs::write(root.join("out.mp4"), b"keep").unwrap();
+    bad(&doc, "already exists");
+    assert_eq!(fs::read(root.join("out.mp4")).unwrap(), b"keep");
+}
+
+#[test]
+fn static_output_and_audio_are_validated_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = example(tmp.path());
+    doc["output"]["start"] = json!("00:10.501");
+    doc["audio"] = json!({"mode":"dual"});
+    assert!(read(tmp.path(), &doc).unwrap_err().contains("clip"));
+    doc["audio"] = json!({"mode":"binaural","room":{"early_db":-4,"mute_late":true}});
+    let got = read(tmp.path(), &doc).unwrap();
+    assert_eq!(got.video.audio_mode, AudioMode::Binaural);
+    assert_eq!(got.output.start.unwrap().0, 10501);
+    assert!(got.audio.room_selected());
+    assert_eq!(got.audio.room_levels.early.effective_db(), Some(-4));
+    assert!(got.audio.room_levels.late.muted);
+    doc["output"]["path"] = json!("out.mov");
+    doc["audio"]["codec"] = json!("flac");
+    assert!(read(tmp.path(), &doc).unwrap_err().contains("audio.codec"));
+}

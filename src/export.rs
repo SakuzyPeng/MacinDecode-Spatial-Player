@@ -7,6 +7,8 @@ pub mod master;
 pub mod monitor;
 mod original;
 pub mod preview;
+#[cfg(feature = "master-export")]
+pub mod project;
 pub mod render;
 
 use crate::{

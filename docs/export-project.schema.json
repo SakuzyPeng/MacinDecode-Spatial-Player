@@ -1,0 +1,1559 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Audio": {
+      "additionalProperties": false,
+      "properties": {
+        "codec": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Codec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Codec for the rendered stereo track only."
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Track"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Track"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Track order and default selection are independent."
+        },
+        "headphones": {
+          "description": "Apply the headphone profiles from the inherited settings.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AudioMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "normalize": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "renderer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Renderer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "room": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Room"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sofa": {
+          "description": "Custom SAF HRTF.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AudioMode": {
+      "enum": [
+        "video_only",
+        "binaural",
+        "original",
+        "dual"
+      ],
+      "type": "string"
+    },
+    "CameraAction": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "view": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "view"
+          ]
+        },
+        {
+          "properties": {
+            "motion": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "motion"
+          ]
+        },
+        {
+          "properties": {
+            "azimuth": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "azimuth"
+          ]
+        },
+        {
+          "properties": {
+            "elevation": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "elevation"
+          ]
+        },
+        {
+          "properties": {
+            "height": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "height"
+          ]
+        },
+        {
+          "properties": {
+            "target": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "target"
+          ]
+        },
+        {
+          "properties": {
+            "yaw": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "yaw"
+          ]
+        },
+        {
+          "properties": {
+            "pitch": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "pitch"
+          ]
+        },
+        {
+          "properties": {
+            "roll": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "roll"
+          ]
+        },
+        {
+          "properties": {
+            "fov": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "fov"
+          ]
+        }
+      ],
+      "description": "Enter/leave listener view, move the exterior camera or turn the POV. Duration is in seconds. Zero cuts immediately.",
+      "properties": {
+        "azimuth": {
+          "description": "Exterior azimuth in degrees. Zero sees the listener's back.",
+          "format": "float",
+          "maximum": 360000.0,
+          "minimum": -360000.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "clockwise": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "duration": {
+          "format": "double",
+          "maximum": 6000000,
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "easing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Easing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elevation": {
+          "format": "float",
+          "maximum": 89.0,
+          "minimum": -89.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fov": {
+          "format": "float",
+          "maximum": 115.0,
+          "minimum": 45.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "height": {
+          "description": "Vertical size of the frame at the target plane. Smaller zooms in.",
+          "format": "float",
+          "maximum": 6.0,
+          "minimum": 0.35,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "motion": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Motion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orbit_pitch": {
+          "format": "float",
+          "maximum": 89.0,
+          "minimum": -89.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "period": {
+          "description": "One orbit or sway cycle, in seconds.",
+          "format": "double",
+          "maximum": 6000000.0,
+          "minimum": 0.001,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pitch": {
+          "format": "float",
+          "maximum": 85.0,
+          "minimum": -85.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "roll": {
+          "format": "float",
+          "maximum": 360000.0,
+          "minimum": -360000.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sway": {
+          "description": "[horizontal, vertical] amplitudes in degrees.",
+          "items": [
+            {
+              "maximum": 360,
+              "minimum": -360,
+              "type": "number"
+            },
+            {
+              "maximum": 89,
+              "minimum": -89,
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "Camera target in world [x, y, z] coordinates.",
+          "items": {
+            "maximum": 2,
+            "minimum": -2,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/View"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "yaw": {
+          "description": "Independent POV yaw, pitch, roll and field of view in degrees.",
+          "format": "float",
+          "maximum": 360000.0,
+          "minimum": -360000.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Codec": {
+      "enum": [
+        "aac",
+        "flac",
+        "alac"
+      ],
+      "type": "string"
+    },
+    "Cover": {
+      "enum": [
+        "off",
+        "badge",
+        "wall",
+        "screen",
+        "layout"
+      ],
+      "type": "string"
+    },
+    "Cue": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "camera": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "camera"
+          ]
+        },
+        {
+          "properties": {
+            "head": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "head"
+          ]
+        },
+        {
+          "properties": {
+            "scene": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "scene"
+          ]
+        },
+        {
+          "properties": {
+            "binaural": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "binaural"
+          ]
+        }
+      ],
+      "properties": {
+        "at": {
+          "pattern": "^[0-9]{1,5}:[0-5][0-9](\\.[0-9]{1,3})?$",
+          "type": "string"
+        },
+        "binaural": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FollowAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "camera": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CameraAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HeadAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scene": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SceneAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "type": "object"
+    },
+    "Easing": {
+      "enum": [
+        "linear",
+        "ease_in",
+        "ease_out",
+        "ease_in_out",
+        "sine",
+        "smootherstep"
+      ],
+      "type": "string"
+    },
+    "Effect": {
+      "enum": [
+        "cut",
+        "type",
+        "wipe",
+        "glitch",
+        "dissolve",
+        "slide"
+      ],
+      "type": "string"
+    },
+    "FollowAction": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "format": "double",
+          "maximum": 6000000,
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "easing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Easing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "follow": {
+          "description": "Fraction of the head rotation, from facing front (0) to full tracking (1).",
+          "format": "float",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "follow"
+      ],
+      "type": "object"
+    },
+    "HeadAction": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "yaw": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "yaw"
+          ]
+        },
+        {
+          "properties": {
+            "pitch": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "pitch"
+          ]
+        },
+        {
+          "properties": {
+            "roll": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "roll"
+          ]
+        }
+      ],
+      "description": "Positive yaw turns left, pitch up and roll toward the right shoulder. The physical head and the camera use independent angles.",
+      "properties": {
+        "duration": {
+          "format": "double",
+          "maximum": 6000000,
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "easing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Easing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pitch": {
+          "format": "float",
+          "maximum": 85.0,
+          "minimum": -85.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "roll": {
+          "format": "float",
+          "maximum": 360000.0,
+          "minimum": -360000.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "yaw": {
+          "format": "float",
+          "maximum": 360000.0,
+          "minimum": -360000.0,
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Layout": {
+      "enum": [
+        "off",
+        "subtitles",
+        "screen",
+        "wall",
+        "page"
+      ],
+      "type": "string"
+    },
+    "Levels": {
+      "additionalProperties": false,
+      "properties": {
+        "artwork": {
+          "format": "uint32",
+          "maximum": 203.0,
+          "minimum": 50.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "linked": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "lyrics": {
+          "format": "uint32",
+          "maximum": 203.0,
+          "minimum": 50.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "objects": {
+          "format": "uint32",
+          "maximum": 1000.0,
+          "minimum": 80.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "panel": {
+          "format": "uint32",
+          "maximum": 203.0,
+          "minimum": 50.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rolloff": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Rolloff"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stage": {
+          "format": "uint32",
+          "maximum": 203.0,
+          "minimum": 50.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sung": {
+          "format": "uint32",
+          "maximum": 1000.0,
+          "minimum": 80.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tips": {
+          "format": "uint32",
+          "maximum": 1000.0,
+          "minimum": 80.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "trails": {
+          "format": "uint32",
+          "maximum": 1000.0,
+          "minimum": 80.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Motion": {
+      "enum": [
+        "static",
+        "orbit",
+        "sway",
+        "pan"
+      ],
+      "type": "string"
+    },
+    "Output": {
+      "additionalProperties": false,
+      "description": "Without start/end, export the whole song. An explicit range is always a clip and can contain only a binaural track or no audio.",
+      "properties": {
+        "end": {
+          "pattern": "^[0-9]{1,5}:[0-5][0-9](\\.[0-9]{1,3})?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "A new .mp4 (HEVC) or .mov (ProRes) file.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "start": {
+          "pattern": "^[0-9]{1,5}:[0-5][0-9](\\.[0-9]{1,3})?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "Palette": {
+      "enum": [
+        "classic",
+        "compact",
+        "amber"
+      ],
+      "type": "string"
+    },
+    "Posture": {
+      "enum": [
+        "auto",
+        "standing",
+        "seated"
+      ],
+      "type": "string"
+    },
+    "Projection": {
+      "enum": [
+        "orthographic",
+        "perspective"
+      ],
+      "type": "string"
+    },
+    "Quality": {
+      "enum": [
+        "standard",
+        "high",
+        "archival"
+      ],
+      "type": "string"
+    },
+    "Readout": {
+      "enum": [
+        "fast",
+        "momentary"
+      ],
+      "type": "string"
+    },
+    "Renderer": {
+      "enum": [
+        "saf_hrtf",
+        "room"
+      ],
+      "type": "string"
+    },
+    "Rolloff": {
+      "enum": [
+        "hue",
+        "luminance"
+      ],
+      "type": "string"
+    },
+    "Room": {
+      "additionalProperties": false,
+      "description": "Acoustic settings are constant for the whole render.",
+      "properties": {
+        "early_db": {
+          "format": "int32",
+          "maximum": 6.0,
+          "minimum": -30.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hrir": {
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RoomInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Direct object rendering or a virtual speaker layout."
+        },
+        "late_db": {
+          "format": "int32",
+          "maximum": 6.0,
+          "minimum": -30.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "manifest": {
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metres_per_unit": {
+          "format": "double",
+          "maximum": 100.0,
+          "minimum": 0.01,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mute_early": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "mute_late": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RoomQuality"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RoomInput": {
+      "enum": [
+        "direct",
+        "7.1.4",
+        "9.1.6",
+        "22.2"
+      ],
+      "type": "string"
+    },
+    "RoomQuality": {
+      "enum": [
+        "light",
+        "realtime"
+      ],
+      "type": "string"
+    },
+    "Scene": {
+      "additionalProperties": false,
+      "description": "Initial picture settings. Timed changes are in timeline[].scene.",
+      "properties": {
+        "auto_fit": {
+          "description": "Widen the outside shot once for the whole path, preserving relative zoom.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cover": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cover"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dark_screen": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "db": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "effect": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Effect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hud": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "karaoke": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "labels": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "lyrics": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Layout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "meters": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "palette": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Palette"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Compact instrument colours need an ADM master with object names."
+        },
+        "pixel": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "plan": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "posture": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Posture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Projection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readout": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Readout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "room": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "trails": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "translation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Translation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SceneAction": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "room": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "room"
+          ]
+        },
+        {
+          "properties": {
+            "posture": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "posture"
+          ]
+        },
+        {
+          "properties": {
+            "lyrics": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "lyrics"
+          ]
+        },
+        {
+          "properties": {
+            "cover": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "cover"
+          ]
+        },
+        {
+          "properties": {
+            "labels": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "labels"
+          ]
+        },
+        {
+          "properties": {
+            "trails": {
+              "not": {
+                "type": "null"
+              }
+            }
+          },
+          "required": [
+            "trails"
+          ]
+        }
+      ],
+      "properties": {
+        "cover": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cover"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration": {
+          "format": "double",
+          "maximum": 6000000,
+          "minimum": 0,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "easing": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Easing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "description": "Labels and trails switch at the start of this cue.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "lyrics": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Layout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "posture": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Posture"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "room": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "trails": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "artist": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "companion": {
+          "description": "Spatial track and embedded artwork for an ADM master.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cover": {
+          "description": "Explicit image overrides embedded artwork.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SourceKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "By default .wav, .bwf, .rf64 and .bw64 select ADM."
+        },
+        "lyrics": {
+          "description": "Explicit LRC/LRCX commentary overrides embedded lyrics.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lyrics_offset_ms": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "ADM BWF or a media file supported by the player.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "SourceKind": {
+      "enum": [
+        "adm",
+        "media"
+      ],
+      "type": "string"
+    },
+    "Track": {
+      "enum": [
+        "binaural",
+        "original"
+      ],
+      "type": "string"
+    },
+    "Translation": {
+      "enum": [
+        "all",
+        "current",
+        "none",
+        "only"
+      ],
+      "type": "string"
+    },
+    "Video": {
+      "additionalProperties": false,
+      "properties": {
+        "fps": {
+          "enum": [
+            30,
+            60,
+            120,
+            null
+          ],
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hdr": {
+          "description": "HEVC uses Dolby Vision 8.4. ProRes uses HLG.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "levels": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Levels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peak": {
+          "description": "HDR peak in nits.",
+          "enum": [
+            400,
+            600,
+            1000,
+            null
+          ],
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "quality": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Quality"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "enum": [
+            4,
+            8,
+            null
+          ],
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "size": {
+          "description": "[width, height] in pixels.",
+          "enum": [
+            [
+              1920,
+              1080
+            ],
+            [
+              2560,
+              1440
+            ],
+            [
+              3840,
+              2160
+            ],
+            [
+              1080,
+              1080
+            ],
+            [
+              1440,
+              1440
+            ],
+            [
+              1080,
+              1920
+            ],
+            null
+          ],
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "software": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "View": {
+      "enum": [
+        "iso",
+        "top",
+        "back",
+        "front",
+        "side",
+        "exterior",
+        "listener"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "One song, one output. All paths in this document are relative to the JSON file.",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "audio": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Audio"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "inherit": {
+      "description": "Explicit settings.json to read once. Unspecified means built-in defaults.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "output": {
+      "$ref": "#/definitions/Output"
+    },
+    "scene": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Scene"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "$ref": "#/definitions/Source"
+    },
+    "timeline": {
+      "description": "In original song time. Each property continues until it is changed.",
+      "items": {
+        "$ref": "#/definitions/Cue"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": 1,
+      "description": "Format version, currently 1.",
+      "format": "uint8",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "video": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Video"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "output",
+    "source",
+    "version"
+  ],
+  "title": "Project",
+  "type": "object"
+}

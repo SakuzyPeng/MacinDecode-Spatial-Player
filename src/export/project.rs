@@ -1,0 +1,191 @@
+//! File-driven, device-independent video export. The project owns the
+//! timeline and resolves all paths before the first frame is rendered.
+mod model;
+mod settings;
+mod validate;
+
+use super::Config;
+use crate::{backend::OutputSettings, preferences, scene3d::camera::Camera};
+use model::{Cue, Output, Palette, Project, Scene, Source, SourceKind};
+use std::{
+    fs,
+    io::Read as _,
+    path::{Path, PathBuf},
+};
+
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+struct Resolved {
+    source: Source,
+    kind: SourceKind,
+    output: Output,
+    video: Config,
+    audio: OutputSettings,
+    camera: Camera,
+    scene: Scene,
+    cues: Vec<Cue>,
+}
+
+fn parse_file(file: &Path) -> Result<Project, String> {
+    let mut buf = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut buf))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    if buf.len() as u64 > MAX_BYTES {
+        return Err(format!("{}: project exceeds 16 MiB", file.display()));
+    }
+    let mut de = serde_json::Deserializer::from_slice(&buf);
+    let project: Project = serde_path_to_error::deserialize(&mut de)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    de.end().map_err(|e| format!("{}: {e}", file.display()))?;
+    if project.version != 1 {
+        return Err(format!("version: expected 1, found {}", project.version));
+    }
+    Ok(project)
+}
+
+fn resolve(file: &Path) -> Result<Resolved, String> {
+    let Project {
+        inherit,
+        mut source,
+        mut output,
+        video,
+        audio,
+        scene,
+        timeline,
+        ..
+    } = parse_file(file)?;
+    let root = file.parent().unwrap_or(Path::new("."));
+    validate::timeline(&timeline)?;
+    let prefs = if let Some(path) = inherit {
+        preferences::read_document(&settings::input(root, &path, "inherit")?)
+            .map_err(|e| format!("inherit: {e}"))?
+    } else {
+        preferences::AppPreferences::default()
+    };
+    source.path = settings::input(root, &source.path, "source.path")?;
+    for (name, path) in [
+        ("source.cover", &mut source.cover),
+        ("source.lyrics", &mut source.lyrics),
+        ("source.companion", &mut source.companion),
+    ] {
+        if let Some(path) = path {
+            *path = settings::input(root, path, name)?;
+        }
+    }
+    let kind = source.kind.unwrap_or_else(|| {
+        if source
+            .path
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|ext| {
+                ["wav", "bwf", "rf64", "bw64"]
+                    .iter()
+                    .any(|x| ext.eq_ignore_ascii_case(x))
+            })
+        {
+            SourceKind::Adm
+        } else {
+            SourceKind::Media
+        }
+    });
+    output.path = settings::path(root, &output.path, "output.path")?;
+    if output.path.try_exists().map_err(|e| e.to_string())? {
+        return Err(format!(
+            "output.path: file already exists: {}",
+            output.path.display()
+        ));
+    }
+    if let Some(parent) = output
+        .path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        && !parent.is_dir()
+    {
+        return Err(format!(
+            "output.path: directory does not exist: {}",
+            parent.display()
+        ));
+    }
+    if let Some(end) = output.end
+        && output.start.unwrap_or(model::Time(0)) >= end
+    {
+        return Err("output.end: must be later than output.start".into());
+    }
+    let clip = output.start.is_some() || output.end.is_some();
+    let mut config = prefs.video_export;
+    let mut sound = prefs.output;
+    let mut camera = Camera::from_state(config.base_camera.unwrap_or(prefs.camera)).exterior();
+    let scene = scene.unwrap_or_default();
+    settings::video(&mut config, &output.path, video.unwrap_or_default())?;
+    settings::audio(
+        root,
+        &mut config,
+        &mut sound,
+        audio.unwrap_or_default(),
+        clip,
+    )?;
+    if kind == SourceKind::Adm {
+        if config.audio_mode.original() && source.companion.is_none() {
+            return Err(
+                "source.companion: ADM original or dual audio requires a matching spatial track"
+                    .into(),
+            );
+        }
+        // The player meter panel holds one group, while a master can have many.
+        config.meters = false;
+        config.db = false;
+        config.plan = false;
+        config.lyrics.fade = false;
+    } else {
+        if source.companion.is_some() {
+            return Err("source.companion: only ADM uses a separate original track".into());
+        }
+        if matches!(scene.palette, Some(Palette::Amber | Palette::Compact)) {
+            return Err("scene.palette: compact and amber require ADM object names".into());
+        }
+    }
+    settings::scene(&mut config, &mut camera, &scene);
+    config.lyric_offset = source.lyrics_offset_ms.unwrap_or(0);
+    Ok(Resolved {
+        source,
+        kind,
+        output,
+        video: config,
+        audio: sound,
+        camera,
+        scene,
+        cues: timeline,
+    })
+}
+
+pub fn command() -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [key] if key == "--project-schema" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&model::schema()).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+        [key, file] if key == "--check-project" => {
+            let p = resolve(&PathBuf::from(file))?;
+            eprintln!(
+                "Project: {:?}, {:?} @ {} fps, {:?}, {} events -> {}",
+                p.kind,
+                p.video.size,
+                p.video.fps,
+                p.video.audio_mode,
+                p.cues.len(),
+                p.output.path.display()
+            );
+            Ok(())
+        }
+        _ => Err("Usage: --check-project PROJECT.json | --project-schema".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests;
