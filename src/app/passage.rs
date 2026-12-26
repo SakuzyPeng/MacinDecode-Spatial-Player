@@ -95,9 +95,12 @@ pub(super) struct Cover {
 }
 
 impl Parts {
-    /// Note the cover of the album with this key.
-    pub fn cover(&mut self, key: &str, cover: Cover) {
-        self.covers.push((egui::Id::new(key), cover));
+    /// Scroll areas can paint a whole extra row outside the viewport. Only
+    /// a cover with some visible area can be an endpoint of a passage.
+    pub fn cover(&mut self, key: &str, cover: Cover, clip: Rect) {
+        if cover.at.intersect(clip).is_positive() {
+            self.covers.push((egui::Id::new(key), cover));
+        }
     }
 
     fn find(&self, album: egui::Id) -> Option<&Cover> {
@@ -684,12 +687,6 @@ impl Sheet {
         let top = area.top() + TOP_BAND - 0.5;
         self.rule(pos2(area.left(), top), pos2(area.right(), top));
 
-        // The larger copy, as soon as it has been read.
-        let (source, cover) = if album.pictured(&head.picture) {
-            (album, head)
-        } else {
-            (other, from)
-        };
         let at = from.at.lerp_towards(&head.at, there);
         let body = area.with_min_y(area.top() + TOP_BAND);
         let unclipped = |shapes: &[ClippedShape]| -> Vec<ClippedShape> {
@@ -701,12 +698,24 @@ impl Sheet {
                 })
                 .collect()
         };
-        self.lay(
-            &unclipped(source.part(&cover.picture)),
-            1.,
-            body,
-            onto(cover.at, at),
-        );
+        // Prefer the larger copy when it has loaded. Without either copy
+        // only the background grows. The icon has one size on both pages.
+        if let Some((source, cover)) = [(album, head), (other, from)]
+            .into_iter()
+            .find(|(page, cover)| page.pictured(&cover.picture))
+        {
+            self.lay(
+                &unclipped(source.part(&cover.picture)),
+                1.,
+                body,
+                onto(cover.at, at),
+            );
+        } else {
+            self.add(body, Shape::rect_filled(at, 0., theme::STAGE));
+            for square in super::shell::album_icon(at.center(), theme::LABEL) {
+                self.add(body, square);
+            }
+        }
         let trim = 1. - between(there, 0., 0.35);
         self.lay(
             &unclipped(other.part(&from.trim)),

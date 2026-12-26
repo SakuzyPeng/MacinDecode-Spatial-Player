@@ -1332,7 +1332,9 @@ impl PlayerApp {
             trim: end..passage::here(ui.ctx()),
         };
         let band = tile.with_min_y(cover.at.bottom());
-        self.passage.parts.cover(&album.key, cover);
+        self.passage
+            .parts
+            .cover(&album.key, cover, painter.clip_rect());
         let badge = match album.codecs.len() {
             0 => String::new(),
             1 => codec_name(album.codecs[0]).to_owned(),
@@ -1898,7 +1900,9 @@ impl PlayerApp {
             picture: start..end,
             trim: end..end,
         };
-        self.passage.parts.cover(&album.key, cover);
+        self.passage
+            .parts
+            .cover(&album.key, cover, painter.clip_rect());
     }
 
     fn library_cover(

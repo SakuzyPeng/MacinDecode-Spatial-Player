@@ -497,6 +497,71 @@ fn a_cover_flies_between_its_place_and_the_albums_page() {
 }
 
 #[test]
+fn an_offscreen_poster_is_not_a_destination_for_a_cover() {
+    let mut window = Window::library();
+    window.app.shell.open(Page::Albums);
+    // Six columns. The last poster is in the fourth row, which the scroll
+    // area still draws beyond its clip when the window gets shorter.
+    window.size.y = 1120.;
+    let wall = window.rest();
+    let label = visible_label(&wall, "Album 20");
+    window.click(label.center());
+    window.rest();
+    let Page::Album(key) = window.app.shell.page.clone() else {
+        panic!("expected an album page");
+    };
+    window.size.y = 760.;
+    window.rest();
+    window.click(pos2(shell::RAIL_WIDTH + 29., 28.5));
+    window.pass();
+    assert_eq!(window.app.shell.page, Page::Albums);
+    assert!(!window.app.passage.running());
+    assert!(!window.app.passage.parts.shows(&key));
+}
+
+#[test]
+fn an_album_placeholder_keeps_its_icon_size_between_the_list_and_the_header() {
+    let mut window = Window::library();
+    window.app.shell.open(Page::Albums);
+    let wall = window.rest();
+    window.click(visible_label(&wall, "List").center());
+    let list = window.rest();
+    window.click(visible_label(&list, "Album 01").center());
+    for _ in 0..16 {
+        window.pass();
+    }
+    assert!(matches!(window.app.shell.page, Page::Album(_)));
+    let opening = window.passage();
+    let album = window.rest();
+    let center = window.app.passage.parts.covers[0].1.at.center();
+    let squares = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r)
+                    if r.stroke.color == crate::theme::LABEL
+                        && r.rect.center().distance(center) < 65. =>
+                {
+                    Some(r.rect.size())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let size = squares(&album);
+    assert_eq!(size.len(), 4);
+    window.click(pos2(shell::RAIL_WIDTH + 29., 28.5));
+    let closing = window.passage();
+    for frame in [opening.last().unwrap(), closing.first().unwrap()] {
+        let drawn = squares(frame);
+        assert_eq!(drawn.len(), 4);
+        for (a, b) in drawn.iter().zip(&size) {
+            assert!((*a - *b).length() < 0.01, "{a:?} vs {b:?}");
+        }
+    }
+}
+
+#[test]
 fn a_double_click_on_a_cover_plays_and_leaves_the_wall_as_it_was() {
     for gap in [0.05, 0.11, 0.16, 0.2] {
         let (dir, app, ctx) = library_scan::playback_album();

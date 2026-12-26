@@ -329,6 +329,18 @@ pub(super) enum Icon {
     Favourited,
 }
 
+/// The album placeholder, also drawn between pages while its square grows.
+pub(super) fn album_icon(center: Pos2, color: Color32) -> [egui::Shape; 4] {
+    [(-7., -7.), (1., -7.), (-7., 1.), (1., 1.)].map(|(x, y)| {
+        egui::Shape::rect_stroke(
+            Rect::from_min_size(center + vec2(x, y), vec2(6., 6.)),
+            0.,
+            Stroke::new(1.5, color),
+            StrokeKind::Middle,
+        )
+    })
+}
+
 /// Paint `icon` in a 16 px square around `center`.
 #[allow(
     clippy::too_many_lines,
@@ -347,11 +359,7 @@ pub(super) fn paint_icon(painter: &egui::Painter, center: Pos2, icon: Icon, colo
         painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
     };
     match icon {
-        Icon::Albums => {
-            for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
-                square(Rect::from_min_size(p(x, y), vec2(6.0, 6.0)));
-            }
-        }
+        Icon::Albums => painter.extend(album_icon(center, color)),
         Icon::Songs | Icon::Queue => {
             for y in [-5.0, 0.0, 5.0] {
                 painter.rect_filled(
