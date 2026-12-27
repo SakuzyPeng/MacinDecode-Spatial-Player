@@ -603,6 +603,52 @@ fn dual_text_tracks_place_lyrics_on_screen_and_commentary_at_bottom() {
     assert!(scene::ScenePath::compile(&wall_job, 48000, &art_only).is_ok());
 }
 
+#[test]
+fn subtitle_slot_is_checked_after_all_actions_at_each_timestamp() {
+    use crate::lyrics::{Assets, LyricsDocument, Mode};
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("song.lrc"), "[00:00]Song").unwrap();
+    fs::write(tmp.path().join("notes.lrc"), "[00:00]Notes").unwrap();
+    let assets = Assets {
+        lyrics: LyricsDocument::parse(b"[00:00]Song"),
+        ..Default::default()
+    };
+    let compile = |initial: &str, events: Value| {
+        let mut doc = example(tmp.path());
+        doc["source"]["lyrics"] = json!("song.lrc");
+        doc["source"]["subtitles"] = json!("notes.lrc");
+        doc["scene"] = json!({"lyrics":initial, "subtitles":true});
+        doc["timeline"] = events;
+        let job = read(tmp.path(), &doc).unwrap();
+        scene::ScenePath::compile(&job, 48_000, &assets)
+    };
+    let main = json!({"at":"00:01","scene":{"lyrics":"subtitles","duration":2,"easing":"linear"}});
+    let off = json!({"at":"00:01","scene":{"subtitles":false,"duration":1,"easing":"linear"}});
+    let head = json!({"at":"00:01","head":{"yaw":30}});
+    for events in [json!([main, head, off]), json!([off, head, main])] {
+        let path = compile("screen", events).unwrap();
+        assert_eq!(path.display(48_000).0.mode, Mode::Subtitles);
+        assert!((path.display(72_000).1.subtitle() - 0.25).abs() < 1e-5);
+        assert!((path.subtitles_shown(72_000) - 0.5).abs() < 1e-5);
+    }
+    let late = json!({"at":"00:01.001","scene":{"subtitles":false}});
+    let error = compile("screen", json!([main, late])).err().unwrap();
+    assert!(error.contains("timeline[0].scene"));
+    assert!(
+        compile(
+            "subtitles",
+            json!([{"at":"00:00","scene":{"subtitles":false}}])
+        )
+        .is_ok()
+    );
+    let wall = json!({"at":"00:01","scene":{"cover":"wall"}});
+    let screen = json!({"at":"00:01","scene":{"lyrics":"screen"}});
+    for events in [json!([wall, screen]), json!([screen, wall])] {
+        let path = compile("off", events).unwrap();
+        assert_eq!(path.display(96_000).0.mode, Mode::Screen);
+    }
+}
+
 pub(in crate::export) fn demo_program(events: Value) -> Program {
     let tmp = tempfile::tempdir().unwrap();
     let mut doc = example(tmp.path());

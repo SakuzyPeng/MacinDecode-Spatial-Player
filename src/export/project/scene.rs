@@ -2,7 +2,7 @@
 //! changes the acoustic session. No part of this clock reads an Instant.
 use super::{
     Resolved,
-    model::{Cover, Easing, Posture, SceneAction},
+    model::{Cover, Easing, Layout, Posture},
     settings,
     timeline::{Blend, Switch, Track, Transition},
 };
@@ -41,12 +41,12 @@ struct Display {
     badge: bool,
 }
 impl Display {
-    fn apply(&mut self, s: SceneAction) {
-        if let Some(placement) = s.cover {
+    fn apply(&mut self, cover: Option<Cover>, lyrics: Option<Layout>) {
+        if let Some(placement) = cover {
             self.badge = placement == Cover::Badge;
             settings::placement(&mut self.style, placement);
         }
-        if let Some(mode) = s.lyrics {
+        if let Some(mode) = lyrics {
             self.style.mode = settings::layout(mode);
         }
     }
@@ -111,7 +111,9 @@ impl ScenePath {
         };
         let (mut style, mut pose, mut art) = display.state(assets);
         let mut sub_on = job.source.subtitles.is_some() && job.scene.subtitles.unwrap_or(true);
-        check_subtitles_slot(style, sub_on, assets, None)?;
+        if job.cues.first().is_none_or(|cue| cue.at.0 != 0) {
+            check_subtitles_slot(style, sub_on, assets, None)?;
+        }
         let mut subtitles_style = job.video.lyrics;
         subtitles_style.mode = crate::lyrics::Mode::Subtitles;
         subtitles_style.cover = false;
@@ -132,58 +134,72 @@ impl ScenePath {
             subtitles_offset: job.source.subtitles_offset_ms.unwrap_or(0),
             has_lyrics: assets.lyrics.is_some(),
         };
-        for (index, cue) in job.cues.iter().enumerate() {
-            let Some(action) = cue.scene else {
-                continue;
-            };
-            let at = cue.at.sample(rate);
-            let transition = |duration: f64, ease: Easing| {
-                Transition::new(
-                    at,
-                    rate,
-                    action.duration,
-                    action.easing.or(Some(ease)),
-                    duration,
-                )
-            };
-            if let Some(on) = action.room {
-                path.room.set(
-                    transition(f64::from(params::ROOM_SWITCH_SECONDS), Easing::Linear),
-                    f32::from(on),
-                );
+        let mut offset = 0;
+        for group in job.cues.chunk_by(|a, b| a.at == b.at) {
+            let at = group[0].at.sample(rate);
+            let mut lyrics = None;
+            let mut cover = None;
+            let mut slot_cue = None;
+            for (index, cue) in group.iter().enumerate() {
+                let Some(action) = cue.scene else { continue };
+                let transition = |duration: f64, ease: Easing| {
+                    Transition::new(
+                        at,
+                        rate,
+                        action.duration,
+                        action.easing.or(Some(ease)),
+                        duration,
+                    )
+                };
+                if let Some(on) = action.room {
+                    path.room.set(
+                        transition(f64::from(params::ROOM_SWITCH_SECONDS), Easing::Linear),
+                        f32::from(on),
+                    );
+                }
+                if let Some(value) = action.posture {
+                    path.posture.set(
+                        transition(f64::from(Stages::SEATING_SECONDS), Easing::Linear),
+                        seat(value),
+                    );
+                }
+                let t = transition(0.62, Easing::Smootherstep);
+                if let Some(mode) = action.lyrics {
+                    lyrics = Some((mode, t));
+                }
+                if let Some(placement) = action.cover {
+                    cover = Some((placement, t));
+                }
+                if let Some(on) = action.subtitles {
+                    let next = on && job.source.subtitles.is_some();
+                    if sub_on != next {
+                        path.subtitles.set(t, f32::from(next));
+                        sub_on = next;
+                    }
+                }
+                if action.lyrics.is_some() || action.cover.is_some() || action.subtitles.is_some() {
+                    slot_cue = Some(offset + index);
+                }
             }
-            if let Some(value) = action.posture {
-                path.posture.set(
-                    transition(f64::from(Stages::SEATING_SECONDS), Easing::Linear),
-                    seat(value),
-                );
-            }
-            if action.lyrics.is_some() || action.cover.is_some() {
-                display.apply(action);
+            offset += group.len();
+            // A cover can change the default layout. Resolve both properties
+            // together so an explicit layout wins in either order.
+            if let Some(t) = lyrics.map(|(_, t)| t).or_else(|| cover.map(|(_, t)| t)) {
+                display.apply(cover.map(|(v, _)| v), lyrics.map(|(v, _)| v));
                 let (next_style, next_pose, next_art) = display.state(assets);
                 style = next_style;
-                let t = transition(0.62, Easing::Smootherstep);
                 path.style.set(at, style);
                 if pose != next_pose {
                     path.pose.set(t, next_pose);
                     pose = next_pose;
                 }
                 if art != next_art {
-                    path.art.set(t, next_art);
+                    path.art.set(cover.map_or(t, |(_, t)| t), next_art);
                     art = next_art;
                 }
             }
-            if let Some(on) = action.subtitles {
-                let next = on && job.source.subtitles.is_some();
-                if sub_on != next {
-                    path.subtitles
-                        .set(transition(0.62, Easing::Smootherstep), f32::from(next));
-                    sub_on = next;
-                }
-            }
-            if action.lyrics.is_some() || action.cover.is_some() || action.subtitles.is_some() {
-                check_subtitles_slot(style, sub_on, assets, Some(index))?;
-            }
+            // Only the completed handoff owns the bottom slot at this sample.
+            check_subtitles_slot(style, sub_on, assets, slot_cue)?;
         }
         Ok(path)
     }
