@@ -831,6 +831,41 @@ fn global_fit_covers_the_tightest_shot_and_preserves_relative_zoom() {
 }
 
 #[test]
+fn simultaneous_camera_keys_keep_the_zoom_transition_in_either_order() {
+    let initial = json!({"at":"00:00","camera":{"view":"back","height":3.9}});
+    let angle = json!({"at":"00:01","camera":{"azimuth":45,"duration":0}});
+    for key in [json!({"height":2.1}), json!({"fit":true})] {
+        let mut zoom = json!({"at":"00:01","camera":key});
+        zoom["camera"]["duration"] = json!(1.5);
+        zoom["camera"]["easing"] = json!("linear");
+        let build = |events| square_path(events, "per_cue", "orthographic");
+        let a = build(json!([initial, zoom, angle]));
+        let b = build(json!([initial, angle, zoom]));
+        let end = a.value(120_000).ortho_height();
+        assert!(end < 3.8);
+        for path in [a, b] {
+            let midway = path.value(72_000);
+            assert!((midway.azimuth_degrees() - 45.).abs() < 1e-4);
+            assert!((midway.ortho_height() - (3.9 + (end - 3.9) / 3.)).abs() < 1e-5);
+            assert!((path.value(120_000).ortho_height() - end).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn per_cue_fitting_preserves_height_timing_during_a_pov_switch() {
+    let path = square_path(
+        json!([
+            {"at":"00:00","camera":{"view":"back","height":3.0}},
+            {"at":"00:01","camera":{"view":"listener","height":2.0,"duration":2,"easing":"linear"}}
+        ]),
+        "per_cue",
+        "orthographic",
+    );
+    assert!((path.value(96_000).ortho_height() - 2.5).abs() < 1e-5);
+}
+
+#[test]
 fn per_cue_auto_fit_adapts_to_elevation_room_and_subtitles() {
     let temp = tempfile::tempdir().unwrap();
     let media = temp.path().join("track.wav");

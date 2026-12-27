@@ -200,6 +200,12 @@ struct SegmentEvent {
     reframes: bool,
 }
 
+impl SegmentEvent {
+    fn controls_height(&self) -> bool {
+        self.explicit_height.is_some() || self.fit.is_some()
+    }
+}
+
 const ORDINARY_BOUNDS: ([f32; 3], [f32; 3]) = (
     [
         -params::ROOM_WIDTH * 0.5,
@@ -234,7 +240,9 @@ fn bounds_at(sample: u64, room: Option<&RoomView>, scene: &ScenePath) -> ([f32; 
 fn push_segment_event(events: &mut Vec<SegmentEvent>, event: SegmentEvent, has_camera: bool) {
     if let Some(last) = events.last_mut().filter(|e| e.at == event.at) {
         last.inside = event.inside;
-        if has_camera {
+        // A height or fit key owns its easing and duration. The other
+        // camera axes may have independent transitions at the same sample.
+        if event.controls_height() || (has_camera && !last.controls_height()) {
             last.transition = event.transition;
         }
         if event.explicit_height.is_some() {
@@ -487,7 +495,13 @@ impl CameraPath {
         if let Some(target) = c.target {
             self.target.set(t, target);
         }
-        Ok(travel)
+        // Only the hidden angles cut to their destination on a POV switch.
+        // Rebuilding the height track must keep its authored transition.
+        Ok(if c.height.is_some() || c.fit.is_some() {
+            t
+        } else {
+            travel
+        })
     }
 
     // Use one scale for the full song, even for a short clip. Only exterior
