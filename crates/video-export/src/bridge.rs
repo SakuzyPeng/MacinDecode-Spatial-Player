@@ -18,6 +18,7 @@ pub(super) struct Options {
     pub dv_level: i32,
     pub audio_rate: i32,
     pub audio_codec: i32,
+    pub faststart: i32,
     pub bitrate: i64,
 }
 

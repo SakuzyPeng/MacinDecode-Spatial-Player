@@ -100,6 +100,7 @@ pub struct Config {
     pub bitrate: i64,
     pub prores: bool,
     pub hdr: bool,
+    pub faststart: bool,
     pub audio: Audio,
     pub audio_rate: u32,
     pub software: bool,
@@ -241,6 +242,7 @@ impl Writer {
             dv_level,
             audio_codec: c.audio as i32,
             audio_rate: c.audio_rate as i32,
+            faststart: (c.faststart && !c.prores).into(),
             bitrate: c.bitrate,
         };
         let mut errors = Vec::new();
@@ -435,6 +437,7 @@ mod tests {
             bitrate: 1_000_000,
             prores: false,
             hdr: true,
+            faststart: true,
             audio: Audio::Silent,
             audio_rate: 48_000,
             software: false,
@@ -483,6 +486,7 @@ mod tests {
             dv_level: 0,
             audio_rate: 48_000,
             audio_codec: 0,
+            faststart: 1,
             bitrate: 18_000_000,
         };
         const NAME: &str = "test-hardware-encoder";

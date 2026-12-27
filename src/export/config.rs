@@ -398,6 +398,9 @@ impl Config {
             bitrate: self.bitrate(),
             prores: self.prores,
             hdr: self.hdr,
+            // GPAC remuxes original/dual exports with moov ahead of mdat already;
+            // standalone MP4 exports rely on FFmpeg faststart to move moov forward.
+            faststart: !self.prores && !self.audio_mode.original(),
             audio: if self.audio_mode.binaural() {
                 match codec {
                     Sound::Aac => Audio::Aac,
@@ -470,6 +473,29 @@ mod tests {
         assert_eq!(loaded.audio_mode, config.audio_mode);
         assert_eq!(loaded.first_audio, config.first_audio);
         assert_eq!(loaded.default_audio, config.default_audio);
+    }
+
+    #[test]
+    fn faststart_is_enabled_only_for_standalone_mp4_exports() {
+        for (prores, audio_mode, expected) in [
+            (false, AudioMode::Binaural, true),
+            (false, AudioMode::VideoOnly, true),
+            (false, AudioMode::Original, false),
+            (false, AudioMode::Dual, false),
+            (true, AudioMode::Binaural, false),
+            (true, AudioMode::Dual, false),
+        ] {
+            let config = Config {
+                prores,
+                audio_mode,
+                ..Default::default()
+            };
+            assert_eq!(
+                config.encoder(48_000).faststart,
+                expected,
+                "prores={prores}, mode={audio_mode:?}"
+            );
+        }
     }
 
     #[test]

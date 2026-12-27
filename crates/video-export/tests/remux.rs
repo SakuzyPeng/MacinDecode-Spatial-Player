@@ -25,6 +25,7 @@ fn video(path: &Path, audio: Audio, prores: bool, hdr: bool, samples: u64) {
         bitrate: 2_000_000,
         prores,
         hdr,
+        faststart: false,
         audio,
         audio_rate: 48_000,
         software: false,

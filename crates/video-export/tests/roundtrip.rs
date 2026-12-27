@@ -28,6 +28,7 @@ fn videotoolbox_prores_preserves_p210_planes() {
         bitrate: 2_000_000,
         prores: true,
         hdr: false,
+        faststart: false,
         audio: Audio::Silent,
         audio_rate: 48_000,
         software: false,
@@ -130,6 +131,7 @@ fn media_roundtrips() {
             bitrate: 2_000_000,
             prores,
             hdr,
+            faststart: !prores,
             audio,
             audio_rate: 48_000,
             software,
@@ -196,6 +198,13 @@ fn media_roundtrips() {
         let frames = json["frames"].as_array().unwrap();
         assert_eq!(frames.len(), 16);
         if !prores {
+            let raw = std::fs::read(&path).unwrap();
+            let moov = raw.windows(4).position(|b| b == b"moov").unwrap();
+            let mdat = raw.windows(4).position(|b| b == b"mdat").unwrap();
+            assert!(
+                moov < mdat,
+                "standalone MP4 should place moov ({moov}) before mdat ({mdat})"
+            );
             let (primaries, transfer, matrix) = if hdr {
                 ("9", "18", "9")
             } else {

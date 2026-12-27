@@ -19,7 +19,8 @@
 #endif
 
 typedef struct {
-  int width, height, fps, prores, hdr, dv_level, audio_rate, audio_codec;
+  int width, height, fps, prores, hdr, dv_level, audio_rate, audio_codec,
+      faststart;
   int64_t bitrate;
 } Options;
 
@@ -261,7 +262,11 @@ static int write_header(Writer *w) {
                           rate / av_gcd(rate, w->opt.fps) * w->opt.fps, 0);
   if (rc < 0)
     return rc;
-  rc = avformat_write_header(w->file, NULL);
+  AVDictionary *mux_opts = NULL;
+  if (!w->opt.prores && w->opt.faststart)
+    av_dict_set(&mux_opts, "movflags", "+faststart", 0);
+  rc = avformat_write_header(w->file, &mux_opts);
+  av_dict_free(&mux_opts);
   if (rc < 0)
     return rc;
   w->header = 1;
