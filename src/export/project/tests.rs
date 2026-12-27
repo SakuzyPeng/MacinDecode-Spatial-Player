@@ -59,7 +59,8 @@ fn shipped_examples_use_valid_cues_and_the_documented_clocks() {
             fs::write(root.join(file), b"placeholder").unwrap();
         }
         let job = read(root, &doc).unwrap();
-        let scene = scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default()).unwrap();
+        let scene =
+            scene::ScenePath::compile(&job, 48000, &crate::lyrics::Assets::default()).unwrap();
         let camera = camera::CameraPath::compile(&job, 48000, 48000 * 90, None, &scene).unwrap();
         let controls = timeline::Controls::compile(&job.video, 48000, &job.cues);
         let mid = if name == "Dead.json" {
@@ -874,7 +875,13 @@ fn per_cue_auto_fit_adapts_to_elevation_room_and_subtitles() {
 fn auto_fit_accepts_booleans_and_modes_and_rejects_conflicting_fit_flags() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("track.wav"), b"").unwrap();
-    for mode in [json!(false), json!(true), json!("off"), json!("global"), json!("per_cue")] {
+    for mode in [
+        json!(false),
+        json!(true),
+        json!("off"),
+        json!("global"),
+        json!("per_cue"),
+    ] {
         let proj = json!({
             "version": 1,
             "source": { "path": "track.wav" },

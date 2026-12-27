@@ -274,7 +274,10 @@ pub(super) fn audio(
         for (i, mut splice) in raw_splices.into_iter().enumerate() {
             let key = format!("audio.binaural_splices[{i}]");
             splice.path = input(root, &splice.path, &format!("{key}.path"))?;
-            if splice.gain_db.is_some_and(|db| !(-36.0..=24.0).contains(&db)) {
+            if splice
+                .gain_db
+                .is_some_and(|db| !(-36.0..=24.0).contains(&db))
+            {
                 return Err(format!("{key}.gain_db: expected -36..24 dB"));
             }
             if splice

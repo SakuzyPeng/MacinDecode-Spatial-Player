@@ -327,8 +327,7 @@ fn parse_snapshot_args(args: &[std::ffi::OsString]) -> Result<SnapshotArgs, Stri
                     .ok_or("--at requires one or more MM:SS[.sss] timestamps")?;
                 for token in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     times.push(
-                        model::Time::parse(token)
-                            .map_err(|e| format!("--at ({token}): {e}"))?,
+                        model::Time::parse(token).map_err(|e| format!("--at ({token}): {e}"))?,
                     );
                 }
                 i += 2;
@@ -350,7 +349,13 @@ fn snapshot_targets(
     fps: u32,
     source_frames: u64,
     out_dir: &Path,
-) -> Result<(Vec<(u64, std::path::PathBuf)>, crate::backend::offline::Timeline), String> {
+) -> Result<
+    (
+        Vec<(u64, std::path::PathBuf)>,
+        crate::backend::offline::Timeline,
+    ),
+    String,
+> {
     if times.is_empty() {
         return Err("snapshot: no timestamps to render".into());
     }
@@ -391,7 +396,10 @@ fn snapshot_targets(
         rate,
         fps,
     };
-    let end = probe_tl.sample(max_frame).saturating_add(1).min(source_frames);
+    let end = probe_tl
+        .sample(max_frame)
+        .saturating_add(1)
+        .min(source_frames);
     let timeline = crate::backend::offline::Timeline {
         start: 0,
         end,

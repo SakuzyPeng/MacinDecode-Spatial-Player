@@ -276,7 +276,9 @@ impl CameraPath {
             if let Some(action) = cue.camera {
                 let next = action.view.map_or(listener, |view| view == View::Listener);
                 if next && action.fit == Some(true) {
-                    return Err(format!("timeline[{i}].camera.fit: requires an exterior view"));
+                    return Err(format!(
+                        "timeline[{i}].camera.fit: requires an exterior view"
+                    ));
                 }
                 let t = path
                     .apply(at, action, &job.video, listener, next)

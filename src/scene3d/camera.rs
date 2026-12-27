@@ -729,11 +729,7 @@ impl Camera {
     /// sample fits inside `[-1 / margin, 1 / margin]` in NDC. Iterating
     /// converges tightly under perspective projection as well as orthographic.
     #[cfg(all(video_export, feature = "master-export"))]
-    pub(crate) fn fit_views(
-        samples: &[FitSample],
-        initial_height: f32,
-        margin: f32,
-    ) -> f32 {
+    pub(crate) fn fit_views(samples: &[FitSample], initial_height: f32, margin: f32) -> f32 {
         let mut height = initial_height.clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
         if samples.is_empty() {
             return height;

@@ -108,7 +108,10 @@ pub(crate) fn probe_wav(path: &Path) -> Result<WavInfo, String> {
         .map_err(|e| format!("{}: truncated WAV header: {e}", path.display()))?;
     let riff = &header[0..4];
     if (riff != b"RIFF" && riff != b"RF64" && riff != b"BW64") || &header[8..12] != b"WAVE" {
-        return Err(format!("{}: expected a RIFF/RF64 WAVE file", path.display()));
+        return Err(format!(
+            "{}: expected a RIFF/RF64 WAVE file",
+            path.display()
+        ));
     }
     let mut ds64_data_size: Option<u64> = None;
     let mut format: Option<(SampleFormat, u16, u32, u16)> = None;
@@ -179,7 +182,10 @@ pub(crate) fn probe_wav(path: &Path) -> Result<WavInfo, String> {
     }
     let frames = data_bytes / u64::from(expected_align);
     if frames == 0 {
-        return Err(format!("{}: WAV contains zero audio frames", path.display()));
+        return Err(format!(
+            "{}: WAV contains zero audio frames",
+            path.display()
+        ));
     }
     Ok(WavInfo {
         sample_rate,
@@ -207,7 +213,11 @@ impl OpenSplice {
         clippy::cast_sign_loss,
         reason = "validated nonnegative fade milliseconds fit in u64 frames"
     )]
-    fn open(spec: &BinauralSpliceSpec, rate: u32, total_source_frames: u64) -> Result<Self, String> {
+    fn open(
+        spec: &BinauralSpliceSpec,
+        rate: u32,
+        total_source_frames: u64,
+    ) -> Result<Self, String> {
         let info = probe_wav(&spec.path)?;
         if info.sample_rate != rate {
             return Err(format!(
