@@ -364,6 +364,73 @@ fn replacement_never_truncates_inputs_or_publishes_a_partial_file() {
 }
 
 #[test]
+fn replacement_checks_the_video_clock_and_both_audio_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("video.mov");
+    let out = dir.path().join("out.mov");
+    let stop = AtomicBool::new(false);
+    // 30 fps rounds this up to 93 frames, slightly longer than the audio.
+    video(&src, Audio::Silent, true, false, SAMPLES);
+    remux::check_video(&src, SAMPLES, 48_000).unwrap();
+    remux::check_video(&src, SAMPLES * 2, 96_000).unwrap();
+    for frames in [48_000, 6 * 48_000] {
+        let error = remux::check_video(&src, frames, 48_000).unwrap_err();
+        assert!(error.contains("Duration mismatch"), "{error}");
+    }
+
+    let bin = dir.path().join("one-second.mov");
+    let mut writer =
+        macindecode_video_export::AudioWriter::open(&bin, true, Audio::Alac, 48_000, 30).unwrap();
+    writer.audio(&vec![0.; 96_000]).unwrap();
+    writer.finish().unwrap();
+    let error = remux::replace_audio(&src, Some(&bin), &out, None, &stop).unwrap_err();
+    assert!(error.contains("Duration mismatch"), "{error}");
+    assert!(!out.exists());
+
+    let short = dir.path().join("short.mov");
+    video(&short, Audio::Silent, true, false, 24_000);
+    let error = remux::replace_audio(
+        &short,
+        None,
+        &out,
+        Some((
+            Source::File {
+                format: Format::RawEc3,
+                size: JOC.len() as u64,
+                reader: &mut Cursor::new(JOC),
+            },
+            Layout {
+                dual: false,
+                ..layout()
+            },
+        )),
+        &stop,
+    )
+    .unwrap_err();
+    assert!(error.contains("Duration mismatch"), "{error}");
+    assert!(!out.exists());
+}
+
+#[test]
+#[ignore = "requires ffmpeg to create a leading empty edit"]
+fn a_leading_empty_video_edit_cannot_shift_the_replacement_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("source.mov");
+    video(&src, Audio::Silent, true, false, SAMPLES);
+    let shifted = dir.path().join("shifted.mov");
+    let result = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&src)
+        .args(["-c", "copy", "-output_ts_offset", "2"])
+        .arg(&shifted)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let error = remux::check_video(&shifted, SAMPLES, 48_000).unwrap_err();
+    assert!(error.contains("start at zero"), "{error}");
+}
+
+#[test]
 fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
     let dir = tempfile::tempdir().unwrap();
     let video_src = dir.path().join("source.mov");

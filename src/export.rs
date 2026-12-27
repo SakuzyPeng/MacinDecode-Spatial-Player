@@ -555,7 +555,9 @@ pub fn remux_audio(
     if job.settings.audio_mode.original() {
         original::validate(&job.source, t, job.full_length)?;
     }
-    macindecode_video_export::remux::verify_runtime()?;
+    if job.settings.audio_mode != config::AudioMode::VideoOnly {
+        macindecode_video_export::remux::check_video(&job.video, t.end - t.start, t.rate)?;
+    }
     let mut audio = job.audio.clone();
     audio.mode = SpatialBackendKind::SafBinaural;
     audio.headphones.bypassed = !job.settings.headphones;

@@ -259,8 +259,54 @@ static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
   return e;
 }
 
+// Compare presentation clocks, not the movie duration (which includes the
+// outgoing audio). A normal edit can compensate for reordered video frames.
+static GF_Err check_video(GF_ISOFile *file, u64 frames, u32 rate,
+                          char *error, u32 capacity) {
+  if (!file || gf_isom_get_media_type(file, 1) != GF_ISOM_MEDIA_VISUAL)
+    return GF_ISOM_INVALID_FILE;
+  u32 count = gf_isom_get_sample_count(file, 1);
+  u32 clock = gf_isom_get_timescale(file);
+  u32 media = gf_isom_get_media_timescale(file, 1);
+  if (!count || !clock || !media || !rate || !frames)
+    return GF_ISOM_INVALID_FILE;
+
+  s64 offset = 0;
+  if (gf_isom_get_edits_count(file, 1) > 1 ||
+      gf_isom_get_edit_list_type(file, 1, &offset)) {
+    snprintf(error, capacity,
+             "Video must start at zero without gaps or complex edits");
+    return GF_NOT_SUPPORTED;
+  }
+  GF_ISOSample *first = gf_isom_get_sample_info(file, 1, 1, NULL, NULL);
+  if (!first)
+    return GF_ISOM_INVALID_FILE;
+  double start = (double)first->DTS + first->CTS_Offset + offset;
+  gf_isom_sample_del(&first);
+  if (start > 0) {
+    snprintf(error, capacity, "Video starts at %.6f s, expected zero",
+             start / media);
+    return GF_NOT_SUPPORTED;
+  }
+
+  double duration = (double)gf_isom_get_track_duration(file, 1) / clock;
+  double audio = (double)frames / rate;
+  // The last video frame can extend beyond the final sample. Allow a tick
+  // for container rounding and sample-rate conversion on the audio side.
+  double tick = 1.0 / clock + 1.0 / rate;
+  double last = (double)gf_isom_get_sample_duration(file, 1, count) / media;
+  if (duration + tick < audio || duration > audio + last + tick) {
+    snprintf(error, capacity,
+             "Duration mismatch: video %.6f s, audio %.6f s (last frame %.6f s)",
+             duration, audio, last);
+    return GF_NON_COMPLIANT_BITSTREAM;
+  }
+  return GF_OK;
+}
+
 static GF_Err import_binaural(GF_ISOFile *file, const char *path,
-                              u32 *samples_out, u64 *bytes_out) {
+                              u32 *samples_out, u64 *bytes_out,
+                              char *error, u32 capacity) {
   GF_ISOFile *bin = gf_isom_open(path, GF_ISOM_OPEN_READ, NULL);
   if (!bin)
     return GF_ISOM_INVALID_FILE;
@@ -274,7 +320,10 @@ static GF_Err import_binaural(GF_ISOFile *file, const char *path,
   u64 bytes = gf_isom_get_media_data_size(bin, 1);
   if (!samples)
     goto done;
-  e = align_clock(file, gf_isom_get_timescale(bin));
+  e = check_video(file, gf_isom_get_track_duration(bin, 1),
+                  gf_isom_get_timescale(bin), error, capacity);
+  if (!e)
+    e = align_clock(file, gf_isom_get_timescale(bin));
   if (!e) {
     GF_MediaImporter imp = {0};
     imp.dest = file;
@@ -368,7 +417,7 @@ static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
 }
 
 API u32 remux_abi(void) { return gf_gpac_abi_major(); }
-API u32 remux_bridge_version(void) { return 3; }
+API u32 remux_bridge_version(void) { return 4; }
 
 static void quiet(const void *opaque, const char *stage, u64 done, u64 total) {
   (void)opaque;
@@ -454,6 +503,22 @@ done:
   return e;
 }
 
+// Reject incompatible video before the player spends time rendering audio.
+API int remux_check_video(const char *path, u64 frames, u32 rate, char *error,
+                          u32 capacity) {
+  GF_Err e = gf_sys_init(GF_MemTrackerNone, "0");
+  if (e)
+    return e;
+  GF_ISOFile *movie = gf_isom_open(path, GF_ISOM_OPEN_READ, NULL);
+  e = check_video(movie, frames, rate, error, capacity);
+  if (movie)
+    gf_isom_delete(movie);
+  if (e && capacity && !error[0])
+    snprintf(error, capacity, "Check source video: %s", gf_error_to_string(e));
+  gf_sys_close();
+  return e;
+}
+
 // Keep track 1 video verbatim from an existing MP4/MOV while replacing all
 // audio tracks with optional freshly encoded binaural and/or original audio.
 API int remux_replace_audio(const Input *in, const char *video,
@@ -507,6 +572,11 @@ API int remux_replace_audio(const Input *in, const char *video,
     e = GF_ISOM_INVALID_FILE;
     goto done;
   }
+  if (has_original) {
+    e = check_video(movie, in->frames, in->rate, error, capacity);
+    if (e)
+      goto done;
+  }
   step = "Remove previous audio";
   for (u32 t = existing; t >= 2; --t) {
     if (gf_isom_get_media_type(movie, t) != GF_ISOM_MEDIA_AUDIO) {
@@ -529,7 +599,7 @@ API int remux_replace_audio(const Input *in, const char *video,
     goto done;
   if (has_binaural) {
     step = "Import binaural audio";
-    e = import_binaural(movie, binaural, &bin_samples, &bin_bytes);
+    e = import_binaural(movie, binaural, &bin_samples, &bin_bytes, error, capacity);
     if (e)
       goto done;
   }
@@ -583,7 +653,7 @@ done:
     gf_isom_delete(movie);
   if (io)
     gf_fileio_del(io);
-  if (e && capacity) {
+  if (e && capacity && !error[0]) {
     snprintf(error, capacity, "%s: %s", step, gf_error_to_string(e));
     error[capacity - 1] = 0;
   }

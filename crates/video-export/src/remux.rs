@@ -154,6 +154,8 @@ type Mux = unsafe extern "C" fn(
     u32,
 ) -> i32;
 
+type CheckVideo = unsafe extern "C" fn(*const c_char, u64, u32, *mut c_char, u32) -> i32;
+
 type ReplaceAudio = unsafe extern "C" fn(
     *const Input,
     *const c_char,
@@ -180,7 +182,7 @@ fn library() -> Result<libloading::Library, String> {
             .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?(
         )
     };
-    if bridge != 3 {
+    if bridge != 4 {
         return Err(format!("Unsupported remux bridge version {bridge}"));
     }
     Ok(lib)
@@ -188,6 +190,35 @@ fn library() -> Result<libloading::Library, String> {
 
 pub fn verify_runtime() -> Result<(), String> {
     library().map(drop)
+}
+
+/// Check the existing video's presentation timeline against the replacement
+/// audio range, in source samples. This does not open an encoder.
+pub fn check_video(video: &Path, frames: u64, rate: u32) -> Result<(), String> {
+    let path = path_string(video)?;
+    let _guard = SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lib = library()?;
+    // SAFETY: the versioned bridge borrows the path and error buffer for
+    // this synchronous call only. The buffer is zeroed and NUL-terminated.
+    let check =
+        unsafe { lib.get::<CheckVideo>(b"remux_check_video\0") }.map_err(|e| e.to_string())?;
+    let mut error = [0 as c_char; 512];
+    let result = unsafe {
+        check(
+            path.as_ptr(),
+            frames,
+            rate,
+            error.as_mut_ptr(),
+            error.len() as u32,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+    Err(format!("Video preflight failed ({result}): {message}"))
 }
 
 /// Both paths must be distinct, disposable scratch files. Only the caller
