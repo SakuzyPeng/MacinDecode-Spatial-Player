@@ -104,7 +104,7 @@ lyrics-unlink = 取消关联
 lyrics-reload = 重新加载
 lyrics-reveal = 显示位置
     .hint = 在文件夹中显示当前来源
-lyrics-drop-here = 把 .lrc、.lrcx 或 .txt 拖到这里或舞台上
+lyrics-drop-here = 将 .lrc、.lrcx、.ttml 或 .txt 拖到这里或舞台上
 lyrics-folder = 歌词文件夹…
 lyrics-clear = 清除
 

@@ -513,7 +513,7 @@ fn lyric_file(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
-            ["lrc", "lrcx", "txt"]
+            crate::lyrics::FILE_EXTENSIONS
                 .iter()
                 .any(|kind| ext.eq_ignore_ascii_case(kind))
         })

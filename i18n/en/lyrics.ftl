@@ -105,7 +105,7 @@ lyrics-unlink = Unlink
 lyrics-reload = Reload
 lyrics-reveal = Reveal
     .hint = Show the active source in its folder
-lyrics-drop-here = Drop .lrc, .lrcx or .txt here or on the stage
+lyrics-drop-here = Drop .lrc, .lrcx, .ttml or .txt here or on stage
 lyrics-folder = Lyrics folder…
 lyrics-clear = Clear
 
