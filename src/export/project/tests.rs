@@ -1200,3 +1200,157 @@ fn snapshot_cli_parses_timestamps_and_renders_png_frames_without_encoder() {
         assert!(img.pixels().any(|p| p[0] > 180 && p[1] > 180 && p[2] > 180));
     }
 }
+
+#[test]
+fn audio_alternate_group_defaults_to_true_and_shipped_dual_examples_put_binaural_first() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/examples");
+    for name in ["dual.json", "Dead.json"] {
+        let project = parse_file(&docs.join(name)).unwrap();
+        assert_eq!(
+            project.audio.as_ref().and_then(|a| a.first),
+            Some(model::Track::Binaural),
+            "{name} should put binaural first"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path().join("track.ec3");
+    fs::write(&media, b"placeholder").unwrap();
+    let doc = json!({
+        "version": 1,
+        "source": { "path": "track.ec3" },
+        "output": { "path": "out.mp4" },
+        "audio": { "mode": "dual", "first": "binaural", "default": "binaural" }
+    });
+    let resolved = read(dir.path(), &doc).unwrap();
+    assert!(resolved.video.alternate_group);
+    let mut ungrouped = doc;
+    ungrouped["audio"]["alternate_group"] = json!(false);
+    let resolved = read(dir.path(), &ungrouped).unwrap();
+    assert!(!resolved.video.alternate_group);
+}
+
+#[cfg(feature = "openjoc")]
+fn write_stereo_pcm16_wav(path: &Path, rate: u32, frames: u32) {
+    let data_bytes = frames * 4;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 4).to_le_bytes());
+    wav.extend_from_slice(&4_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for _ in 0..frames {
+        wav.extend_from_slice(&4000_i16.to_le_bytes());
+        wav.extend_from_slice(&(-4000_i16).to_le_bytes());
+    }
+    fs::write(path, wav).unwrap();
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
+fn remux_audio_cli_parses_args_and_replaces_audio_without_gpu() {
+    use std::ffi::OsString;
+    let parsed = parse_remux_audio_args(&[
+        OsString::from("proj.json"),
+        OsString::from("--video"),
+        OsString::from("base.mov"),
+        OsString::from("--output"),
+        OsString::from("remuxed.mov"),
+    ])
+    .unwrap();
+    assert_eq!(parsed.project, Path::new("proj.json"));
+    assert_eq!(parsed.video, Path::new("base.mov"));
+    assert_eq!(parsed.output.as_deref(), Some(Path::new("remuxed.mov")));
+    assert!(parse_remux_audio_args(&[OsString::from("proj.json")]).is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let base_mov = dir.path().join("base.mov");
+    let samples = 96_u64 * 1536;
+    let mut writer = macindecode_video_export::Writer::open(
+        &base_mov,
+        &macindecode_video_export::Config {
+            width: 256,
+            height: 144,
+            fps: 30,
+            bitrate: 2_000_000,
+            prores: true,
+            hdr: false,
+            faststart: false,
+            audio: macindecode_video_export::Audio::Alac,
+            audio_rate: 48_000,
+            software: false,
+            ffmpeg: "ffmpeg".into(),
+        },
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    )
+    .unwrap();
+    let frame = vec![64u8; 256 * 144 * 4];
+    for i in 0..samples.div_ceil(1600) {
+        writer.video(&frame, [0; 3]).unwrap();
+        let n = (samples - i * 1600).min(1600) as usize;
+        writer.audio(&vec![0.02; n * 2]).unwrap();
+    }
+    writer.finish().unwrap();
+
+    // Prepare a real stereo splice WAV and a dual-track MOV project with alternate_group=false.
+    let splice_wav = dir.path().join("intro.wav");
+    write_stereo_pcm16_wav(&splice_wav, 48_000, 48_000);
+    let ec3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/seek-history.ec3");
+    let project_path = dir.path().join("remux.json");
+    let out_mov = dir.path().join("remuxed.mov");
+    let project_doc = json!({
+        "version": 1,
+        "source": { "path": ec3 },
+        "output": { "path": "base.mov" },
+        "video": { "size": [1920, 1080], "fps": 30, "hdr": false },
+        "audio": {
+            "mode": "dual",
+            "first": "binaural",
+            "default": "binaural",
+            "alternate_group": false,
+            "codec": "alac",
+            "renderer": "saf_hrtf",
+            "sofa": crate::backend::TEST_SOFA,
+            "binaural_splices": [{ "path": "intro.wav", "at": "00:00", "fade_ms": 5.0 }]
+        }
+    });
+    fs::write(
+        &project_path,
+        serde_json::to_vec_pretty(&project_doc).unwrap(),
+    )
+    .unwrap();
+
+    // Mismatched container extension is rejected before doing any work.
+    assert!(
+        run_remux_audio(&[
+            project_path.as_os_str().to_os_string(),
+            OsString::from("--video"),
+            base_mov.as_os_str().to_os_string(),
+            OsString::from("--output"),
+            dir.path().join("wrong.mp4").as_os_str().to_os_string(),
+        ])
+        .is_err()
+    );
+
+    // End-to-end audio replacement succeeds without opening a GPU or video encoder.
+    run_remux_audio(&[
+        project_path.as_os_str().to_os_string(),
+        OsString::from("--video"),
+        base_mov.as_os_str().to_os_string(),
+        OsString::from("--output"),
+        out_mov.as_os_str().to_os_string(),
+    ])
+    .unwrap();
+    let bytes = fs::read(&out_mov).unwrap();
+    let pos_bin = bytes.windows(8).position(|w| w == b"Binaural").unwrap();
+    let pos_orig = bytes.windows(8).position(|w| w == b"Original").unwrap();
+    assert!(pos_bin < pos_orig);
+    let dec3 = bytes.windows(4).position(|w| w == b"dec3").unwrap();
+    assert_eq!(&bytes[dec3 + 10..dec3 + 12], &[1, 16]);
+}

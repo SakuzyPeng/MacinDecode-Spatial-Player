@@ -296,7 +296,7 @@ fn warnings(job: &Resolved, program: &Program, rate: u32, frames: u64) -> Vec<St
     out
 }
 
-const USAGE: &str = "Usage: --export-project PROJECT.json | --check-project PROJECT.json | --snapshot-project PROJECT.json [--at MM:SS[,...]] --out-dir DIR | --project-schema";
+const USAGE: &str = "Usage: --export-project PROJECT.json | --check-project PROJECT.json | --snapshot-project PROJECT.json [--at MM:SS[,...]] --out-dir DIR | --remux-audio PROJECT.json --video EXISTING.mp4 [--output OUT.mp4] | --project-schema";
 
 struct SnapshotArgs {
     project: std::path::PathBuf,
@@ -461,10 +461,151 @@ fn run_snapshots(args: &[std::ffi::OsString]) -> Result<(), String> {
     Ok(())
 }
 
+struct RemuxAudioArgs {
+    project: std::path::PathBuf,
+    video: std::path::PathBuf,
+    output: Option<std::path::PathBuf>,
+}
+
+fn parse_remux_audio_args(args: &[std::ffi::OsString]) -> Result<RemuxAudioArgs, String> {
+    let Some(project) = args.first() else {
+        return Err(USAGE.into());
+    };
+    let mut video = None;
+    let mut output = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].to_str() {
+            Some("--video") => {
+                let value = args.get(i + 1).ok_or("--video requires a file path")?;
+                video = Some(std::path::PathBuf::from(value));
+                i += 2;
+            }
+            Some("--output") => {
+                let value = args.get(i + 1).ok_or("--output requires a file path")?;
+                output = Some(std::path::PathBuf::from(value));
+                i += 2;
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let video = video.ok_or("--remux-audio requires --video EXISTING.mp4|mov")?;
+    Ok(RemuxAudioArgs {
+        project: std::path::PathBuf::from(project),
+        video,
+        output,
+    })
+}
+
+fn container_ext(path: &Path) -> Result<&'static str, String> {
+    match path.extension().and_then(|x| x.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("mp4") => Ok("mp4"),
+        Some(ext) if ext.eq_ignore_ascii_case("mov") => Ok("mov"),
+        _ => Err(format!(
+            "{}: expected .mp4 or .mov container",
+            path.display()
+        )),
+    }
+}
+
+fn run_remux_audio(args: &[std::ffi::OsString]) -> Result<(), String> {
+    let parsed = parse_remux_audio_args(args)?;
+    let video_ext = container_ext(&parsed.video)?;
+    if !parsed.video.is_file() {
+        return Err(format!("--video not found: {}", parsed.video.display()));
+    }
+    let mut job = resolve_for(&parsed.project, parsed.output.is_some())?;
+    if let Some(override_out) = parsed.output {
+        let out_ext = container_ext(&override_out)?;
+        if out_ext != video_ext {
+            return Err(format!(
+                "--output (.{out_ext}) must match --video container (.{video_ext})"
+            ));
+        }
+        if override_out.try_exists().map_err(|e| e.to_string())? {
+            return Err(format!("Output already exists: {}", override_out.display()));
+        }
+        let parent = override_out
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        if !parent.is_dir() {
+            return Err(format!(
+                "--output: directory does not exist ({})",
+                parent.display()
+            ));
+        }
+        job.output.path = override_out;
+    } else {
+        let out_ext = container_ext(&job.output.path)?;
+        if out_ext != video_ext {
+            return Err(format!(
+                "output.path (.{out_ext}) must match --video container (.{video_ext})"
+            ));
+        }
+    }
+    if job.video.prores != (video_ext == "mov") {
+        return Err(format!(
+            "--video container (.{video_ext}) does not match project container"
+        ));
+    }
+    let prepared = input::prepare(&job)?;
+    eprintln!(
+        "Remux audio: {:?}, {} -> {} ({:?}, copy video {})",
+        job.kind,
+        job.source.path.display(),
+        job.output.path.display(),
+        job.video.audio_mode,
+        parsed.video.display()
+    );
+    if let Some(program) = &prepared.stage.program {
+        for warning in warnings(
+            &job,
+            program,
+            prepared.timeline.rate,
+            prepared.source_frames,
+        ) {
+            eprintln!("Warning: {warning}");
+        }
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut last = None;
+    super::remux_audio(
+        &super::RemuxAudioRequest {
+            source: prepared.source,
+            video: parsed.video,
+            timeline: prepared.timeline,
+            full_length: prepared.full_length,
+            stage: prepared.stage,
+            settings: job.video,
+            audio: job.audio,
+            output: job.output.path,
+            replace: false,
+        },
+        &stop,
+        |progress| {
+            let bucket = (
+                progress.stage.clone(),
+                progress.frames * 20 / progress.total.max(1),
+            );
+            if last.as_ref() != Some(&bucket) {
+                eprintln!(
+                    "{} {}/{} ({:.1}s)",
+                    progress.stage, progress.frames, progress.total, progress.elapsed
+                );
+                last = Some(bucket);
+            }
+        },
+    )
+}
+
 pub fn command() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().and_then(|s| s.to_str()) == Some("--snapshot-project") {
         return run_snapshots(&args[1..]);
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("--remux-audio") {
+        return run_remux_audio(&args[1..]);
     }
     match args.as_slice() {
         [key] if key == "--project-schema" => {

@@ -5,6 +5,13 @@
     "Audio": {
       "additionalProperties": false,
       "properties": {
+        "alternate_group": {
+          "description": "Put dual audio tracks in Alternate Group 1 (default true, disabling the non-default track so local players do not mix both). Set false to leave both tracks enabled and ungrouped for ingest pipelines that skip disabled tracks.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "binaural_splices": {
           "description": "Replace time ranges of the rendered binaural track with pre-rendered stereo WAV files before loudness normalization and container muxing.",
           "items": {

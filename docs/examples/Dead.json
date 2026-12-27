@@ -24,7 +24,7 @@
   },
   "audio": {
     "mode": "dual",
-    "first": "original",
+    "first": "binaural",
     "default": "binaural",
     "codec": "flac",
     "renderer": "room",

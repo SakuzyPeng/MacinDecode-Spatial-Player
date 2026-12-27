@@ -9,7 +9,7 @@
   "output": { "path": "dual.mp4" },
   "video": { "fps": 60, "hdr": true, "peak": 400, "quality": "standard" },
   "audio": {
-    "mode": "dual", "first": "original", "default": "binaural",
+    "mode": "dual", "first": "binaural", "default": "binaural",
     "renderer": "room", "codec": "flac", "normalize": true
   },
   "scene": {

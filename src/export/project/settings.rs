@@ -211,6 +211,7 @@ pub(super) fn audio(
     }
     c.first_audio = a.first.map_or(c.first_audio, track);
     c.default_audio = a.default.map_or(c.default_audio, track);
+    c.alternate_group = a.alternate_group.unwrap_or(c.alternate_group);
     c.normalize = a.normalize.unwrap_or(c.normalize);
     c.headphones = a.headphones.unwrap_or(c.headphones);
     if let Some(codec) = a.codec {

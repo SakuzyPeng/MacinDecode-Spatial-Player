@@ -142,6 +142,10 @@ pub(super) struct Audio {
     /// Track order and default selection are independent.
     pub first: Option<Track>,
     pub default: Option<Track>,
+    /// Put dual audio tracks in Alternate Group 1 (default true, disabling the
+    /// non-default track so local players do not mix both). Set false to leave
+    /// both tracks enabled and ungrouped for ingest pipelines that skip disabled tracks.
+    pub alternate_group: Option<bool>,
     pub renderer: Option<Renderer>,
     /// Custom SAF HRTF.
     pub sofa: Option<PathBuf>,

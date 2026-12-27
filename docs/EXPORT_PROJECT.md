@@ -12,13 +12,15 @@ player="${CARGO_TARGET_DIR:-target}/release/macindecode-spatial-player"
 "$player" --check-project docs/examples/dual.json
 "$player" --snapshot-project docs/examples/dual.json --at 00:00,00:01.500 --out-dir snapshots
 "$player" --export-project docs/examples/dual.json
+"$player" --remux-audio docs/examples/dual.json --video docs/examples/dual.mp4 --output docs/examples/dual-remuxed.mp4
 ```
 
-[短例](examples/dual.json)使用仓库内 3.072 秒的 E-AC-3 JOC 测试素材和[示意字幕](examples/cues.lrc)。输出为 `docs/examples/dual.mp4`，共 185 帧。第一条音轨直封原音频，第二条双耳 FLAC 默认播放。视频使用 Dolby Vision 8.4。再次运行前请给 `output.path` 换个新文件名，或先移走上一次的输出。
+[短例](examples/dual.json)使用仓库内 3.072 秒的 E-AC-3 JOC 测试素材和[示意字幕](examples/cues.lrc)。输出为 `docs/examples/dual.mp4`，共 185 帧。第一条音轨为 24-bit 双耳 FLAC（默认播放），第二条直封原音频。视频使用 Dolby Vision 8.4。再次运行前请给 `output.path` 换个新文件名，或先移走上一次的输出。
 
 - `--check-project FILE.json` 检查语法、路径、时间轴、音源布局和输出范围，报告采样率、帧数和音轨模式，并在存在常见配置风险（如双轨 FLAC 未排在 `0:a:0` 或外景段开启双耳头追）时打印提醒。紧凑母版会扫描整曲声床。此命令不会打开 GPU 或编码器，无法替代一次短片试导。
 - `--snapshot-project FILE.json [--at MM:SS[,...]] --out-dir DIR` 跳过音频渲染与视频编码，按原曲时间将 GPU 合成帧保存为 PNG，方便核对构图、字幕与清晰度。`--at` 可多次指定，省略时抽取 `00:00` 和时间轴全部 cue 点。每个时间点取该时刻或之后的第一帧，若已进入末帧则取末帧。允许工程的 `output.path` 已存在。若任一目标 PNG 已存在，整批快照会在渲染前停止。重新抽帧请换用新目录或移走同名图片。
 - `--export-project FILE.json` 完成同样的检查后开始渲染。支持的硬件与视频格式见[导出说明](../README.md#导出对象视图)。导出只读取工程、素材和指定配置，输出目录须已存在。检查和导出都会拒绝已存在的目标文件。
+- `--remux-audio FILE.json --video EXISTING.mp4 [--output OUT.mp4]` 跳过 GPU 与视频编码，逐字节保留已有 `.mp4` / `.mov` 的第 1 轨视频（含 HEVC / Dolby Vision 8.4 RPU / ProRes），仅按工程配置重新渲染或拼接双耳音轨并无损封装原音轨。适合调整混音、双耳参数、开场拼接或双轨标志后秒级换轨，无需重渲画面。`--output` 可选，省略时写入工程中的 `output.path`（目标文件不可已存在，且容器扩展名须与 `--video` 一致）。
 - `--project-schema` 将当前构建的 JSON Schema 写到标准输出。也可直接用[仓库中的 Schema](export-project.schema.json)。编辑器通过 `"$schema"` 做补全和静态校验。播放器不下载 Schema，跨字段约束、实际时长和素材可用性以命令行检查为准。
 
 ## 复制工程后先改路径
@@ -151,7 +153,7 @@ ADM 适用范围见[母版说明](MASTER_EXPORT.md#支持范围)。编号是 ADM
 | `peak` | HDR 峰值为 400、600 或 1000 尼特。 |
 | `levels` | `lyrics`、`artwork`、`stage`、`panel` 取 50 至 203 尼特。`linked` 开启时面板跟随场景纸白。`sung`、`objects`、`trails`、`tips` 取 80 至 1000 尼特，渲染时受峰值限制。`rolloff` 为 `hue` 或 `luminance`。 |
 
-**音轨。** `audio.mode` 可选 `video_only`、`binaural`、`original`、`dual`。双轨的 `first` 和 `default` 各自指定 `original` 或 `binaural`（面向同时识别 24-bit FLAC 与空间音频的流媒体投稿时，推荐保持 `"first": "binaural"` 让 24-bit FLAC 位于第 1 音轨 `0:a:0`）。`codec` 仅控制双耳轨，MP4 支持 `aac`、`alac`、`flac`，MOV 支持 `aac`、`alac`。`normalize` 只对双耳做响度归一化。`headphones` 启用时需要继承带有效耳机补偿文件的设置。`audio.binaural_splices` 可传入一组外部双声道 PCM/浮点 WAV（`path`、`at`、可选 `gain_db` 与内部边界余弦淡入淡出 `fade_ms`），在响度测量、编码与双轨封装前按原曲时间无损替换对应区间的渲染双耳音轨。
+**音轨。** `audio.mode` 可选 `video_only`、`binaural`、`original`、`dual`。双轨的 `first` 和 `default` 各自指定 `original` 或 `binaural`（面向同时识别 24-bit FLAC 与空间音频的流媒体投稿时，推荐保持 `"first": "binaural"` 让 24-bit FLAC 位于第 1 音轨 `0:a:0`）。`alternate_group` 默认为 `true`，将两条音轨归入互斥组（Alternate Group 1）并只启用 `default` 轨、禁用另一轨以防本地播放器叠播；设为 `false` 则取消互斥组并将两条音轨全部标为启用，供跳过禁用音轨的平台转码管线识别。`codec` 仅控制双耳轨，MP4 支持 `aac`、`alac`、`flac`，MOV 支持 `aac`、`alac`。`normalize` 只对双耳做响度归一化。`headphones` 启用时需要继承带有效耳机补偿文件的设置。`audio.binaural_splices` 可传入一组外部双声道 PCM/浮点 WAV（`path`、`at`、可选 `gain_db` 与内部边界余弦淡入淡出 `fade_ms`），在响度测量、编码与双轨封装前按原曲时间无损替换对应区间的渲染双耳音轨。
 
 **整曲固定声学。** `audio.renderer` 可选 `saf_hrtf` 或 `room`。前者可用 `audio.sofa` 指定 HRTF，后者可在 `audio.room` 内填写以下字段。只写 `audio.room` 也会选择房间渲染器。时间轴的 `scene.room` 只控制画面。
 
