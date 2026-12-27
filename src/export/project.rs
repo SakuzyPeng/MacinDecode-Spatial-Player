@@ -343,22 +343,31 @@ fn parse_snapshot_args(args: &[std::ffi::OsString]) -> Result<SnapshotArgs, Stri
     })
 }
 
+type SnapshotPlan = (
+    Vec<(u64, std::path::PathBuf)>,
+    crate::backend::offline::Timeline,
+);
+
 fn snapshot_targets(
     times: &[model::Time],
     rate: u32,
     fps: u32,
     source_frames: u64,
     out_dir: &Path,
-) -> Result<
-    (
-        Vec<(u64, std::path::PathBuf)>,
-        crate::backend::offline::Timeline,
-    ),
-    String,
-> {
+) -> Result<SnapshotPlan, String> {
     if times.is_empty() {
         return Err("snapshot: no timestamps to render".into());
     }
+    if rate == 0 || fps == 0 || source_frames == 0 {
+        return Err("snapshot: invalid source or video clock".into());
+    }
+    let mut timeline = crate::backend::offline::Timeline {
+        start: 0,
+        end: source_frames,
+        rate,
+        fps,
+    };
+    let last = timeline.frame_count() - 1;
     let mut entries = Vec::with_capacity(times.len());
     for (idx, &t) in times.iter().enumerate() {
         let sample = t.sample(rate);
@@ -368,19 +377,9 @@ fn snapshot_targets(
                 idx, t.0, source_frames, rate
             ));
         }
-        let mut frame = u64::try_from(
-            (u128::from(sample) * u128::from(fps) + u128::from(rate / 2)) / u128::from(rate),
-        )
-        .map_err(|_| "snapshot frame index overflow".to_owned())?;
-        let base_tl = crate::backend::offline::Timeline {
-            start: 0,
-            end: source_frames,
-            rate,
-            fps,
-        };
-        while frame > 0 && base_tl.sample(frame) >= source_frames {
-            frame -= 1;
-        }
+        // The first frame on or after the cue includes an instantaneous cut.
+        // A timestamp inside the final frame has no later frame to sample.
+        let frame = timeline.at_rate(sample, fps).min(last);
         let total_secs = t.0 / 1000;
         let mins = total_secs / 60;
         let secs = total_secs % 60;
@@ -398,22 +397,7 @@ fn snapshot_targets(
     }
     entries.sort_by_key(|(frame, _)| *frame);
     let max_frame = entries.last().map_or(0, |(f, _)| *f);
-    let probe_tl = crate::backend::offline::Timeline {
-        start: 0,
-        end: source_frames,
-        rate,
-        fps,
-    };
-    let end = probe_tl
-        .sample(max_frame)
-        .saturating_add(1)
-        .min(source_frames);
-    let timeline = crate::backend::offline::Timeline {
-        start: 0,
-        end,
-        rate,
-        fps,
-    };
+    timeline.end = timeline.sample(max_frame) + 1;
     Ok((entries, timeline))
 }
 

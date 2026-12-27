@@ -997,6 +997,25 @@ fn binaural_splices_validate_settings_and_project_warnings_catch_common_pitfalls
 }
 
 #[test]
+fn snapshots_include_off_grid_cuts_and_stay_inside_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let times = [1000, 1001, 1999].map(model::Time);
+    for (rate, fps) in [(48_000, 60), (44_100, 120)] {
+        let frames = 2 * u64::from(rate);
+        let (targets, timeline) = snapshot_targets(&times, rate, fps, frames, dir.path()).unwrap();
+        assert_eq!(targets[0].0, u64::from(fps));
+        let cut = times[1].sample(rate);
+        let frame = targets[1].0;
+        assert_eq!(frame, u64::from(fps) + 1);
+        assert!(timeline.sample(frame - 1) < cut && timeline.sample(frame) >= cut);
+        assert_eq!(targets[2].0, 2 * u64::from(fps) - 1);
+        assert_eq!(timeline.end, timeline.sample(targets[2].0) + 1);
+        assert!(timeline.end <= frames);
+        assert!(snapshot_targets(&[model::Time(2000)], rate, fps, frames, dir.path()).is_err());
+    }
+}
+
+#[test]
 fn snapshot_batch_protects_existing_files_even_if_created_after_preflight() {
     let dir = tempfile::tempdir().unwrap();
     let times = [model::Time(0), model::Time(500)];
