@@ -51,6 +51,7 @@ pub struct Layout {
     pub dual: bool,
     pub original_first: bool,
     pub original_default: bool,
+    pub alternate_group: bool,
 }
 
 #[repr(C)]
@@ -61,6 +62,7 @@ struct Input {
     original_first: u32,
     original_default: u32,
     ac4_track_index: u32,
+    alternate_group: u32,
     size: u64,
     frames: u64,
     opaque: *const c_void,
@@ -162,6 +164,14 @@ fn library() -> Result<libloading::Library, String> {
     if abi != 16 {
         return Err(format!("Unsupported GPAC ABI {abi}"));
     }
+    // SAFETY: remux_bridge_version matches the bundled remux.c bridge.
+    let bridge = unsafe {
+        lib.get::<unsafe extern "C" fn() -> u32>(b"remux_bridge_version\0")
+            .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?()
+    };
+    if bridge != 2 {
+        return Err(format!("Unsupported remux bridge version {bridge}"));
+    }
     Ok(lib)
 }
 
@@ -226,6 +236,7 @@ pub fn mux<'a>(
         dual: layout.dual.into(),
         original_first: layout.original_first.into(),
         original_default: layout.original_default.into(),
+        alternate_group: layout.alternate_group.into(),
         cookie: cookie.as_ptr(),
         cookie_size: u32::try_from(cookie.len()).map_err(|e| e.to_string())?,
         priming,

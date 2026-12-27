@@ -171,6 +171,7 @@ export-normalize = 把片段归一化到 −14 LUFS
 export-track-1 = 音轨 1
 export-track-2 = 音轨 2
 export-default-track = 默认
+export-alternate-group = 双轨互斥组
 export-encoder-auto = 自动
 export-advanced = 高级编码器   ·   { $samples }× MSAA · { $encoder }
 export-hardware-first = 自动 · 优先硬件

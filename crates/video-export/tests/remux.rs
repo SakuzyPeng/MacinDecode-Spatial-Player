@@ -59,6 +59,7 @@ fn layout() -> Layout {
         dual: true,
         original_first: false,
         original_default: false,
+        alternate_group: true,
     }
 }
 
@@ -193,32 +194,35 @@ fn raw_joc_keeps_its_signal_and_has_independent_order_and_default() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base.mov");
     video(&base, Audio::Alac, true, false, SAMPLES);
-    for original_first in [true, false] {
-        for original_default in [true, false] {
-            let dest = dir
-                .path()
-                .join(format!("双轨 {original_first} {original_default}.mov"));
-            copy_audio(
-                &base,
-                &dest,
-                JOC,
-                Layout {
-                    original_first,
-                    original_default,
-                    ..layout()
-                },
-                &AtomicBool::new(false),
-            )
-            .unwrap();
-            let data = std::fs::read(dest).unwrap();
-            let find = |needle: &[u8]| {
-                data.windows(needle.len())
-                    .position(|s| s == needle)
-                    .unwrap()
-            };
-            assert_eq!(find(b"Original") < find(b"Binaural"), original_first);
-            let dec3 = find(b"dec3");
-            assert_eq!(&data[dec3 + 10..dec3 + 12], &[1, 16]);
+    for alternate_group in [true, false] {
+        for original_first in [true, false] {
+            for original_default in [true, false] {
+                let dest = dir.path().join(format!(
+                    "双轨 {alternate_group} {original_first} {original_default}.mov"
+                ));
+                copy_audio(
+                    &base,
+                    &dest,
+                    JOC,
+                    Layout {
+                        original_first,
+                        original_default,
+                        alternate_group,
+                        ..layout()
+                    },
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                let data = std::fs::read(dest).unwrap();
+                let find = |needle: &[u8]| {
+                    data.windows(needle.len())
+                        .position(|s| s == needle)
+                        .unwrap()
+                };
+                assert_eq!(find(b"Original") < find(b"Binaural"), original_first);
+                let dec3 = find(b"dec3");
+                assert_eq!(&data[dec3 + 10..dec3 + 12], &[1, 16]);
+            }
         }
     }
     let dest = dir.path().join("cancelled.mov");
@@ -251,7 +255,14 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
         let base = dir.path().join(format!("base.{ext}"));
         video(&base, audio, prores, hdr, SAMPLES);
         let dual = audio != Audio::Silent;
-        for (first, default) in [(true, false), (false, true), (true, true), (false, false)] {
+        for (first, default, alternate_group) in [
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+            (false, false, true),
+            (false, false, false),
+            (true, false, false),
+        ] {
             let dest = dir.path().join(format!("mux.{ext}"));
             copy_audio(
                 &base,
@@ -261,6 +272,7 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
                     dual,
                     original_first: first,
                     original_default: default,
+                    alternate_group,
                     ..layout()
                 },
                 &AtomicBool::new(false),
@@ -273,7 +285,7 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
                 .unwrap();
             assert!(
                 probe.status.success(),
-                "ffprobe {prores} {hdr} {audio:?} {first} {default}: {}",
+                "ffprobe {prores} {hdr} {audio:?} {first} {default} {alternate_group}: {}",
                 String::from_utf8_lossy(&probe.stderr)
             );
             let parsed: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
@@ -296,14 +308,14 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
             assert_eq!(tracks[orig]["tags"]["handler_name"], "Original");
             assert_eq!(
                 tracks[orig]["disposition"]["default"],
-                i32::from(!dual || default)
+                i32::from(!dual || !alternate_group || default)
             );
             assert_eq!(data(&dest, if orig == 1 { "0:a:0" } else { "0:a:1" }), JOC);
             if dual {
                 assert_eq!(tracks[3 - orig]["tags"]["handler_name"], "Binaural");
                 assert_eq!(
                     tracks[3 - orig]["disposition"]["default"],
-                    i32::from(!default)
+                    i32::from(!alternate_group || !default)
                 );
                 assert_eq!(
                     data(&dest, if orig == 1 { "0:a:1" } else { "0:a:0" }),

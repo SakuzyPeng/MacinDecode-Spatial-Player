@@ -173,6 +173,7 @@ export-normalize = Normalize clip to −14 LUFS
 export-track-1 = Track 1
 export-track-2 = Track 2
 export-default-track = Default
+export-alternate-group = Alternate audio group
 export-encoder-auto = Auto
 export-advanced = Advanced encoder   ·   { $samples }× MSAA · { $encoder }
 export-hardware-first = Auto · hardware first

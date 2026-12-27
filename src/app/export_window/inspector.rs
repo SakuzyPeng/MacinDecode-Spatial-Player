@@ -665,15 +665,19 @@ fn track_order(ui: &mut Ui, c: &mut Config) {
             ],
         );
     }
-    panel::choices(
+    let (_, default_cell) = panel::row(ui, &tr::export_default_track());
+    rows::choices(
         ui,
-        &tr::export_default_track(),
+        default_cell,
+        "default-audio-track",
         &mut c.default_audio,
         &[
             (AudioTrack::Binaural, tr::export_audio_binaural()),
             (AudioTrack::Original, tr::export_audio_original()),
         ],
+        c.alternate_group,
     );
+    panel::toggle(ui, &tr::export_alternate_group(), &mut c.alternate_group);
 }
 
 fn resolution([w, h]: [u32; 2]) -> String {
@@ -945,6 +949,21 @@ mod tests {
         click(&ctx, "Original", 2, |ui| window.audio_controls(ui, &mut c));
         assert_eq!(c.default_audio, AudioTrack::Original);
         assert_eq!(c.first_audio, AudioTrack::Binaural);
+        assert!(c.alternate_group);
+        click(&ctx, "Alternate audio group", 0, |ui| {
+            window.audio_controls(ui, &mut c);
+        });
+        assert!(!c.alternate_group);
+        click(&ctx, "Binaural", 2, |ui| window.audio_controls(ui, &mut c));
+        assert_eq!(
+            c.default_audio,
+            AudioTrack::Original,
+            "default track stays unchanged while alternate group is off"
+        );
+        click(&ctx, "Alternate audio group", 0, |ui| {
+            window.audio_controls(ui, &mut c);
+        });
+        assert!(c.alternate_group);
 
         window.clip = true;
         click(&ctx, "Original", 0, |ui| window.audio_controls(ui, &mut c));

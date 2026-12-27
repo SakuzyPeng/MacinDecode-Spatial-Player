@@ -17,7 +17,8 @@
 enum { ISO_AC4, ISO_EC3, ISO_APAC, RAW_AC4, RAW_EC3, CAF_APAC };
 
 typedef struct {
-  uint32_t kind, rate, dual, original_first, original_default, ac4_track_index;
+  uint32_t kind, rate, dual, original_first, original_default, ac4_track_index,
+      alternate_group;
   uint64_t size, frames;
   void *opaque;
   int (*read_at)(void *, uint64_t, uint8_t *, uint32_t);
@@ -273,13 +274,14 @@ static GF_Err arrange(GF_ISOFile *file, const Input *in) {
   }
   for (u32 track = 2; track <= 2 + in->dual; ++track) {
     Bool original = !in->dual || ((track == 2) == in->original_first);
-    Bool enabled = !in->dual || (original == in->original_default);
+    Bool grouped = in->dual && in->alternate_group;
+    Bool enabled = !grouped || (original == in->original_default);
     GF_Err e = gf_isom_set_track_id(file, track, track);
     if (!e)
       e = gf_isom_set_handler_name(file, track,
                                    original ? "Original" : "Binaural");
     if (!e)
-      e = gf_isom_set_alternate_group_id(file, track, in->dual ? 1 : 0);
+      e = gf_isom_set_alternate_group_id(file, track, grouped ? 1 : 0);
     if (!e)
       e = gf_isom_set_track_enabled(file, track, enabled);
     if (e)
@@ -296,10 +298,17 @@ static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
       !gf_isom_get_sample_count(file, track) ||
       !gf_isom_is_self_contained(file, track, 1))
     return GF_ISOM_INVALID_FILE;
-  if (in->dual &&
-      (!!gf_isom_is_track_enabled(file, track) != in->original_default ||
-       !!gf_isom_is_track_enabled(file, 5 - track) == in->original_default))
-    return GF_ISOM_INVALID_FILE;
+  if (in->dual) {
+    Bool orig_enabled = !!gf_isom_is_track_enabled(file, track);
+    Bool bin_enabled = !!gf_isom_is_track_enabled(file, 5 - track);
+    if (in->alternate_group) {
+      if (orig_enabled != !!in->original_default ||
+          bin_enabled == !!in->original_default)
+        return GF_ISOM_INVALID_FILE;
+    } else if (!orig_enabled || !bin_enabled) {
+      return GF_ISOM_INVALID_FILE;
+    }
+  }
   if (in->kind == RAW_EC3 &&
       gf_isom_get_media_data_size(file, track) != in->size)
     return GF_NON_COMPLIANT_BITSTREAM;
@@ -314,6 +323,7 @@ static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
 }
 
 API u32 remux_abi(void) { return gf_gpac_abi_major(); }
+API u32 remux_bridge_version(void) { return 2; }
 
 static void quiet(const void *opaque, const char *stage, u64 done, u64 total) {
   (void)opaque;
@@ -328,7 +338,8 @@ API int remux_original(const Input *in, const char *video, const char *dir,
                        char *output, char *error, uint32_t capacity) {
   const u32 tags[] = {GF_ISOM_SUBTYPE_AC4, GF_ISOM_SUBTYPE_EC3, APAC,
                       GF_ISOM_SUBTYPE_AC4, GF_ISOM_SUBTYPE_EC3, APAC};
-  if (in->kind > CAF_APAC || in->dual > 1 || !in->rate || !in->frames)
+  if (in->kind > CAF_APAC || in->dual > 1 || in->alternate_group > 1 ||
+      !in->rate || !in->frames)
     return -1;
   Source source = {in, 0, GF_FALSE, GF_FALSE};
   const char *step = "Initialize GPAC";

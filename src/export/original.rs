@@ -44,6 +44,7 @@ pub(super) fn mux(
         dual: job.settings.audio_mode == AudioMode::Dual,
         original_first: job.settings.first_audio == AudioTrack::Original,
         original_default: job.settings.default_audio == AudioTrack::Original,
+        alternate_group: job.settings.alternate_group,
     };
     let format = match file.codec()? {
         MediaCodec::Ac4 if file.is_raw() => Format::RawAc4,

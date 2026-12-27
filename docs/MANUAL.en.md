@@ -1539,7 +1539,10 @@ Under **Output → Audio track**, choose the audio to include in the MP4 or MOV.
 
 In **Dual**, choose **Track 1** or **Track 2** on either the **Binaural** or **Original** row.
 The other track switches places automatically. Only audio tracks count toward these numbers.
-**Default** marks which track should play initially. Binaural starts as the first and default track.
+**Alternate audio group** is on by default (Alternate Group 1): only the **Default** track is
+marked enabled and the other is marked disabled so local players do not play both tracks at once.
+Turning **Alternate audio group** off leaves both audio tracks enabled and ungrouped for ingest
+pipelines that skip disabled tracks. Binaural starts as the first and default track.
 For the original first and binaural playback by default, set **Original** to **Track 1** and keep
 **Default → Binaural**. Playback depends on the player's codec support and handling of track selection and defaults.
 
