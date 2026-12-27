@@ -154,6 +154,16 @@ type Mux = unsafe extern "C" fn(
     u32,
 ) -> i32;
 
+type ReplaceAudio = unsafe extern "C" fn(
+    *const Input,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *const c_char,
+    *mut c_char,
+    u32,
+) -> i32;
+
 fn library() -> Result<libloading::Library, String> {
     let lib = load_bundled("remux")?;
     // SAFETY: these signatures match the bundled remux.c bridge.
@@ -169,7 +179,7 @@ fn library() -> Result<libloading::Library, String> {
         lib.get::<unsafe extern "C" fn() -> u32>(b"remux_bridge_version\0")
             .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?()
     };
-    if bridge != 2 {
+    if bridge != 3 {
         return Err(format!("Unsupported remux bridge version {bridge}"));
     }
     Ok(lib)
@@ -273,4 +283,115 @@ pub fn mux<'a>(
     // SAFETY: error starts zeroed and the bridge preserves its final NUL.
     let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
     Err(format!("Original audio mux failed ({result}): {message}"))
+}
+
+/// Keep track 1 video from `video` untouched while replacing all audio tracks
+/// with an optional encoded binaural MP4/MOV and/or an original spatial track.
+pub fn replace_audio<'a>(
+    video: &Path,
+    binaural: Option<&Path>,
+    output: &Path,
+    original: Option<(Source<'a>, Layout)>,
+    stop: &'a AtomicBool,
+) -> Result<(), String> {
+    if video == output || binaural == Some(output) {
+        return Err("Invalid audio-replace request".into());
+    }
+    if let Some((_, layout)) = &original
+        && (layout.rate == 0 || layout.frames == 0 || layout.dual != binaural.is_some())
+    {
+        return Err("Invalid original-track request".into());
+    }
+    let directory = path_string(output.parent().ok_or("Missing output directory")?)?;
+    let video = path_string(video)?;
+    let binaural = binaural.map(path_string).transpose()?;
+    let output = path_string(output)?;
+    let _guard = SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if stop.load(Ordering::Relaxed) {
+        return Err("Export cancelled".into());
+    }
+    let lib = library()?;
+    // SAFETY: the function belongs to the loaded versioned bridge, which
+    // stays loaded through all calls, including error cleanup.
+    let replace = unsafe { lib.get::<ReplaceAudio>(b"remux_replace_audio\0") }
+        .map_err(|e| e.to_string())?;
+    let mut state_slot = None;
+    let mut input_slot = None;
+    if let Some((source, layout)) = original {
+        let (kind, ac4_track_index, size, cookie, priming) = match &source {
+            Source::File { format, size, .. } => {
+                let (tag, index) = match *format {
+                    Format::Ac4Mp4 { track_index } => (0, track_index),
+                    Format::Ec3Mp4 => (1, 0),
+                    Format::ApacMp4 => (2, 0),
+                    Format::RawAc4 => (3, 0),
+                    Format::RawEc3 => (4, 0),
+                };
+                (tag, index, *size, &[][..], 0)
+            }
+            Source::Caf {
+                cookie, priming, ..
+            } => (5, 0, 0, *cookie, *priming),
+        };
+        let state = Box::new(Mutex::new(Stream {
+            source,
+            stop,
+            position: None,
+            packet: Vec::new(),
+            error: None,
+        }));
+        let opaque = std::ptr::from_ref(state.as_ref()).cast();
+        input_slot = Some(Input {
+            kind,
+            ac4_track_index,
+            rate: layout.rate,
+            frames: layout.frames,
+            size,
+            dual: layout.dual.into(),
+            original_first: layout.original_first.into(),
+            original_default: layout.original_default.into(),
+            alternate_group: layout.alternate_group.into(),
+            cookie: cookie.as_ptr(),
+            cookie_size: u32::try_from(cookie.len()).map_err(|e| e.to_string())?,
+            priming,
+            opaque,
+            read_at,
+            next_packet,
+        });
+        state_slot = Some(state);
+    }
+    let mut error = [0 as c_char; 512];
+    let result = unsafe {
+        replace(
+            input_slot
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
+            video.as_ptr(),
+            binaural
+                .as_ref()
+                .map_or(std::ptr::null(), |p| p.as_ptr()),
+            directory.as_ptr(),
+            output.as_ptr(),
+            error.as_mut_ptr(),
+            error.len() as u32,
+        )
+    };
+    if stop.load(Ordering::Relaxed) {
+        return Err("Export cancelled".into());
+    }
+    if let Some(state) = state_slot
+        && let Some(e) = state
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .error
+    {
+        return Err(e);
+    }
+    if result == 0 {
+        return Ok(());
+    }
+    let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+    Err(format!("Audio remux failed ({result}): {message}"))
 }

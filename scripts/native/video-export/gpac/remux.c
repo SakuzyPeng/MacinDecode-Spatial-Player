@@ -259,10 +259,50 @@ static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
   return e;
 }
 
-static GF_Err arrange(GF_ISOFile *file, const Input *in) {
+static GF_Err import_binaural(GF_ISOFile *file, const char *path,
+                              u32 *samples_out, u64 *bytes_out) {
+  GF_ISOFile *bin = gf_isom_open(path, GF_ISOM_OPEN_READ, NULL);
+  if (!bin)
+    return GF_ISOM_INVALID_FILE;
+  GF_Err e = GF_ISOM_INVALID_FILE;
+  if (gf_isom_get_track_count(bin) != 1 ||
+      gf_isom_get_media_type(bin, 1) != GF_ISOM_MEDIA_AUDIO ||
+      gf_isom_get_sample_description_count(bin, 1) != 1 ||
+      !gf_isom_is_self_contained(bin, 1, 1))
+    goto done;
+  u32 samples = gf_isom_get_sample_count(bin, 1);
+  u64 bytes = gf_isom_get_media_data_size(bin, 1);
+  if (!samples)
+    goto done;
+  e = align_clock(file, gf_isom_get_timescale(bin));
+  if (!e) {
+    GF_MediaImporter imp = {0};
+    imp.dest = file;
+    imp.orig = bin;
+    imp.trackID = gf_isom_get_track_id(bin, 1);
+    e = gf_media_import(&imp);
+  }
+  if (!e && (gf_isom_get_track_count(file) != 2 ||
+             gf_isom_get_sample_count(file, 2) != samples ||
+             gf_isom_get_media_data_size(file, 2) != bytes))
+    e = GF_ISOM_INVALID_FILE;
+  if (!e) {
+    *samples_out = samples;
+    *bytes_out = bytes;
+  }
+done:
+  gf_isom_delete(bin);
+  return e;
+}
+
+static GF_Err arrange_tracks(GF_ISOFile *file, Bool has_binaural,
+                             Bool has_original, Bool original_first,
+                             Bool original_default, Bool alternate_group) {
+  u32 audio_count = (has_binaural ? 1 : 0) + (has_original ? 1 : 0);
+  Bool dual = has_binaural && has_original;
   // Track numbers here are one-based positions in moov, including video.
   // Changing an enabled flag alone does not change stream order.
-  if (in->dual && in->original_first) {
+  if (dual && original_first) {
     GF_Err e = gf_isom_set_track_index(file, 3, 2, NULL, NULL);
     if (e)
       return e;
@@ -272,10 +312,10 @@ static GF_Err arrange(GF_ISOFile *file, const Input *in) {
     if (e)
       return e;
   }
-  for (u32 track = 2; track <= 2 + in->dual; ++track) {
-    Bool original = !in->dual || ((track == 2) == in->original_first);
-    Bool grouped = in->dual && in->alternate_group;
-    Bool enabled = !grouped || (original == in->original_default);
+  for (u32 track = 2; track <= 1 + audio_count; ++track) {
+    Bool original = has_original && (!dual || ((track == 2) == original_first));
+    Bool grouped = dual && alternate_group;
+    Bool enabled = !grouped || (original == original_default);
     GF_Err e = gf_isom_set_track_id(file, track, track);
     if (!e)
       e = gf_isom_set_handler_name(file, track,
@@ -288,6 +328,11 @@ static GF_Err arrange(GF_ISOFile *file, const Input *in) {
       return e;
   }
   return gf_isom_set_interleave_time(file, gf_isom_get_timescale(file) / 2);
+}
+
+static GF_Err arrange(GF_ISOFile *file, const Input *in) {
+  return arrange_tracks(file, in->dual != 0, GF_TRUE, in->original_first != 0,
+                        in->original_default != 0, in->alternate_group != 0);
 }
 
 static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
@@ -323,7 +368,7 @@ static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
 }
 
 API u32 remux_abi(void) { return gf_gpac_abi_major(); }
-API u32 remux_bridge_version(void) { return 2; }
+API u32 remux_bridge_version(void) { return 3; }
 
 static void quiet(const void *opaque, const char *stage, u64 done, u64 total) {
   (void)opaque;
@@ -396,6 +441,143 @@ API int remux_original(const Input *in, const char *video, const char *dir,
   movie = gf_isom_open(output, GF_ISOM_OPEN_READ, NULL);
   e = movie ? verify(movie, in, tags[in->kind], pictures)
             : GF_ISOM_INVALID_FILE;
+done:
+  if (movie)
+    gf_isom_delete(movie);
+  if (io)
+    gf_fileio_del(io);
+  if (e && capacity) {
+    snprintf(error, capacity, "%s: %s", step, gf_error_to_string(e));
+    error[capacity - 1] = 0;
+  }
+  gf_sys_close();
+  return e;
+}
+
+// Keep track 1 video verbatim from an existing MP4/MOV while replacing all
+// audio tracks with optional freshly encoded binaural and/or original audio.
+API int remux_replace_audio(const Input *in, const char *video,
+                            const char *binaural, const char *dir, char *output,
+                            char *error, uint32_t capacity) {
+  const u32 tags[] = {GF_ISOM_SUBTYPE_AC4, GF_ISOM_SUBTYPE_EC3, APAC,
+                      GF_ISOM_SUBTYPE_AC4, GF_ISOM_SUBTYPE_EC3, APAC};
+  Bool has_binaural = (binaural && binaural[0]) ? GF_TRUE : GF_FALSE;
+  Bool has_original = in != NULL ? GF_TRUE : GF_FALSE;
+  if (has_original &&
+      (in->kind > CAF_APAC || in->dual != (u32)has_binaural ||
+       in->alternate_group > 1 || !in->rate || !in->frames))
+    return -1;
+  Source source = {in, 0, GF_FALSE, GF_FALSE};
+  const char *step = "Initialize GPAC";
+  GF_Err e = gf_sys_init(GF_MemTrackerNone, "0");
+  if (e)
+    return e;
+  gf_set_progress_callback(NULL, quiet);
+  GF_FileIO *io = NULL;
+  GF_ISOFile *movie = NULL;
+  u32 pictures = 0;
+  u32 bin_samples = 0;
+  u64 bin_bytes = 0;
+  if (has_original) {
+    char *name = in->kind == RAW_AC4   ? "source.ac4"
+                 : in->kind == RAW_EC3 ? "source.ec3"
+                                       : "source.mp4";
+    io = gf_fileio_new(name, &source, open_source, seek_source, read_source,
+                       NULL, tell_source, eof_source, NULL);
+    if (!io) {
+      e = GF_OUT_OF_MEM;
+      goto done;
+    }
+    gf_fileio_set_stats(io, in->size, in->size, GF_FILEIO_CACHE_DONE, 0);
+    gf_fileio_tag_main_thread(io);
+  }
+  step = "Open source video";
+  movie = gf_isom_open(video, GF_ISOM_OPEN_EDIT, dir);
+  if (!movie) {
+    e = GF_ISOM_INVALID_FILE;
+    goto done;
+  }
+  u32 existing = gf_isom_get_track_count(movie);
+  if (!existing || gf_isom_get_media_type(movie, 1) != GF_ISOM_MEDIA_VISUAL) {
+    e = GF_ISOM_INVALID_FILE;
+    goto done;
+  }
+  pictures = gf_isom_get_sample_count(movie, 1);
+  if (!pictures) {
+    e = GF_ISOM_INVALID_FILE;
+    goto done;
+  }
+  step = "Remove previous audio";
+  for (u32 t = existing; t >= 2; --t) {
+    if (gf_isom_get_media_type(movie, t) != GF_ISOM_MEDIA_AUDIO) {
+      e = GF_NOT_SUPPORTED;
+      goto done;
+    }
+    e = gf_isom_remove_track(movie, t);
+    if (e)
+      goto done;
+  }
+  if (gf_isom_get_track_id(movie, 1) != 1) {
+    e = gf_isom_set_track_id(movie, 1, 1);
+    if (e)
+      goto done;
+  }
+  e = gf_isom_set_final_name(movie, output);
+  if (!e)
+    e = gf_isom_set_storage_mode(movie, GF_ISOM_STORE_DRIFT_INTERLEAVED);
+  if (e)
+    goto done;
+  if (has_binaural) {
+    step = "Import binaural audio";
+    e = import_binaural(movie, binaural, &bin_samples, &bin_bytes);
+    if (e)
+      goto done;
+  }
+  if (has_original) {
+    step = "Import original audio";
+    e = import_audio(movie, &source, io, tags[in->kind]);
+    if (!e && (source.error ||
+               gf_isom_get_track_count(movie) != 1 + has_binaural + 1))
+      e = GF_IO_ERR;
+    if (e)
+      goto done;
+  }
+  step = "Set audio order";
+  e = arrange_tracks(movie, has_binaural, has_original,
+                     has_original ? in->original_first != 0 : GF_FALSE,
+                     has_original ? in->original_default != 0 : GF_FALSE,
+                     has_original ? in->alternate_group != 0 : GF_FALSE);
+  if (e)
+    goto done;
+  step = "Write remuxed movie";
+  e = gf_isom_close(movie);
+  movie = NULL;
+  if (e)
+    goto done;
+  step = "Check remuxed tracks";
+  movie = gf_isom_open(output, GF_ISOM_OPEN_READ, NULL);
+  if (!movie) {
+    e = GF_ISOM_INVALID_FILE;
+    goto done;
+  }
+  u32 expected_tracks = 1 + (has_binaural ? 1 : 0) + (has_original ? 1 : 0);
+  if (gf_isom_get_track_count(movie) != expected_tracks ||
+      gf_isom_get_sample_count(movie, 1) != pictures) {
+    e = GF_ISOM_INVALID_FILE;
+    goto done;
+  }
+  if (has_binaural) {
+    u32 bin_track = (has_original && in->original_first) ? 3 : 2;
+    if (gf_isom_get_sample_count(movie, bin_track) != bin_samples ||
+        gf_isom_get_media_data_size(movie, bin_track) != bin_bytes ||
+        !gf_isom_is_self_contained(movie, bin_track, 1) ||
+        (!has_original && !gf_isom_is_track_enabled(movie, bin_track))) {
+      e = GF_ISOM_INVALID_FILE;
+      goto done;
+    }
+  }
+  if (has_original)
+    e = verify(movie, in, tags[in->kind], pictures);
 done:
   if (movie)
     gf_isom_delete(movie);

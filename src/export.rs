@@ -131,6 +131,33 @@ impl CachedAudio {
     fn pump_remaining(&mut self, writer: &mut EncoderPipe) -> Result<(), String> {
         self.pump_to(self.total_frames, writer)
     }
+    #[allow(
+        dead_code,
+        reason = "used by lossless video-copy audio remux workflows and tests"
+    )]
+    fn pump_all_audio(
+        &mut self,
+        gain: Option<f32>,
+        writer: &mut macindecode_video_export::AudioWriter,
+    ) -> Result<(), String> {
+        while self.sent_frames < self.total_frames {
+            let chunk_frames =
+                usize::try_from((self.total_frames - self.sent_frames).min(AUDIO_CHUNK_FRAMES as u64))
+                    .expect("bounded chunk frame count");
+            self.scratch.resize(chunk_frames * 2, 0.0);
+            self.reader
+                .read_exact(bytemuck::cast_slice_mut(&mut self.scratch))
+                .map_err(|e| format!("Read normalized audio cache: {e}"))?;
+            if let Some(g) = gain {
+                for sample in &mut self.scratch {
+                    *sample *= g;
+                }
+            }
+            writer.audio(&self.scratch)?;
+            self.sent_frames += chunk_frames as u64;
+        }
+        Ok(())
+    }
 }
 
 enum EncodeMsg {
@@ -441,6 +468,221 @@ fn run_with_cache(
         file.persist(&job.output)
     } else {
         file.persist_noclobber(&job.output)
+    }
+    .map_err(|e| format!("Save {}: {e}", job.output.display()))?;
+    progress("Complete", total, epoch);
+    Ok(())
+}
+
+/// Replace all audio tracks on an existing exported MP4/MOV without re-encoding
+/// track 1 video (preserving HEVC / Dolby Vision 8.4 RPU / `ProRes` verbatim).
+#[allow(
+    dead_code,
+    reason = "used by lossless video-copy audio remux workflows and tests"
+)]
+pub struct RemuxAudioRequest {
+    pub source: PlaybackSource,
+    pub video: PathBuf,
+    pub timeline: Timeline,
+    pub full_length: Option<u64>,
+    pub stage: Stage,
+    pub settings: Config,
+    pub audio: OutputSettings,
+    pub output: PathBuf,
+    pub replace: bool,
+}
+
+impl RemuxAudioRequest {
+    #[allow(
+        dead_code,
+        clippy::cast_precision_loss,
+        reason = "camera animation uses display time in seconds"
+    )]
+    fn facing(&self, sample: u64) -> [f32; 3] {
+        let t = self.timeline;
+        let seconds = sample.saturating_sub(t.start) as f64 / f64::from(t.rate);
+        self.settings
+            .camera(self.stage.camera, seconds, t.motion_duration())
+            .listener_pose()
+            .unwrap_or_default()
+    }
+
+    #[allow(dead_code)]
+    fn binaural<'a>(
+        &self,
+        settings: &'a OutputSettings,
+        facing: &'a dyn Fn(u64) -> [f32; 3],
+    ) -> offline::Binaural<'a> {
+        offline::Binaural {
+            settings,
+            facing: self
+                .stage
+                .listener_visible(&self.settings)
+                .then_some(facing),
+        }
+    }
+}
+
+#[allow(
+    dead_code,
+    clippy::too_many_lines,
+    reason = "one file transaction owns audio rendering, encoding and video-copy remux"
+)]
+pub fn remux_audio(
+    job: &RemuxAudioRequest,
+    stop: &Arc<AtomicBool>,
+    mut report: impl FnMut(Progress),
+) -> Result<(), String> {
+    let t = job.timeline;
+    if t.rate == 0 || t.fps == 0 || t.end <= t.start {
+        return Err("Choose a nonempty time range".into());
+    }
+    if !job.video.is_file() {
+        return Err(format!("Video source not found: {}", job.video.display()));
+    }
+    if let Ok(dest) = job.output.canonicalize() {
+        if job.video.canonicalize().ok() == Some(dest.clone()) {
+            return Err("Choose a destination different from the input video file".into());
+        }
+        if let Some(src) = job.source.path()
+            && src.canonicalize().ok() == Some(dest)
+        {
+            return Err("Choose a destination different from the source file".into());
+        }
+    }
+    offline::check_cancel(stop)?;
+    if job.settings.audio_mode.original() {
+        original::validate(&job.source, t, job.full_length)?;
+    }
+    macindecode_video_export::remux::verify_runtime()?;
+    let mut audio = job.audio.clone();
+    audio.mode = SpatialBackendKind::SafBinaural;
+    audio.headphones.bypassed = !job.settings.headphones;
+    let rate =
+        if job.settings.audio_mode.binaural() && audio.room_selected() && !audio.room.is_empty() {
+            crate::room_package::RoomGeometry::read(Path::new(&audio.room))?.sample_rate
+        } else {
+            48_000
+        };
+    let total = t.frame_count();
+    let epoch = Instant::now();
+    let mut progress = |stage: &str, frames, epoch: Instant| {
+        report(Progress {
+            stage: stage.into(),
+            frames,
+            total,
+            elapsed: epoch.elapsed().as_secs_f64(),
+        });
+    };
+    let parent = job
+        .output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mux_dir = tempfile::Builder::new()
+        .prefix(".spatial-mux-")
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    let suffix = if job.settings.prores { ".mov" } else { ".mp4" };
+    let binaural_file = if job.settings.audio_mode.binaural() {
+        let facing = |sample| job.facing(sample);
+        let (gain, cached_audio) = if job.settings.normalize {
+            analysis::measure_audio_only(
+                &job.source,
+                t,
+                job.binaural(&audio, &facing),
+                rate,
+                || tempfile::tempfile_in(parent).ok(),
+                stop,
+                |stage, frames| progress(stage, frames, epoch),
+            )?
+        } else {
+            (None, None)
+        };
+        offline::check_cancel(stop)?;
+        let audio_tmp = tempfile::Builder::new()
+            .prefix(".spatial-binaural-")
+            .suffix(suffix)
+            .tempfile_in(mux_dir.path())
+            .map_err(|e| e.to_string())?
+            .into_temp_path();
+        let encoder_cfg = job.settings.encoder(rate);
+        let mut writer = macindecode_video_export::AudioWriter::open(
+            &audio_tmp,
+            job.settings.prores,
+            encoder_cfg.audio,
+            rate,
+            job.settings.fps,
+        )?;
+        let render_epoch = Instant::now();
+        progress("Rendering binaural audio", 0, render_epoch);
+        if let Some(mut cached) = cached_audio {
+            cached.pump_all_audio(gain, &mut writer)?;
+        } else {
+            let mut scaled = Vec::new();
+            let mut last = Instant::now();
+            offline::walk(
+                &job.source,
+                t,
+                Some(job.binaural(&audio, &facing)),
+                offline::Pictures::Off,
+                stop,
+                |event| {
+                    match event {
+                        Event::Stereo(pcm) => {
+                            if let Some(g) = gain {
+                                scaled.clear();
+                                scaled.extend(pcm.iter().map(|&s| s * g));
+                                writer.audio(&scaled)?;
+                            } else {
+                                writer.audio(pcm)?;
+                            }
+                        }
+                        Event::Position(pos) if last.elapsed().as_millis() >= 100 => {
+                            let done = u64::try_from(
+                                u128::from(total) * u128::from(pos.saturating_sub(t.start))
+                                    / u128::from(t.end - t.start),
+                            )
+                            .expect("bounded clip position");
+                            progress("Rendering binaural audio", done, render_epoch);
+                            last = Instant::now();
+                        }
+                        Event::Picture(..) | Event::Position(_) => {}
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        writer.finish()?;
+        Some(audio_tmp)
+    } else {
+        None
+    };
+    offline::check_cancel(stop)?;
+    progress("Muxing replaced audio", total, Instant::now());
+    let result = tempfile::Builder::new()
+        .suffix(suffix)
+        .tempfile_in(mux_dir.path())
+        .map_err(|e| e.to_string())?
+        .into_temp_path();
+    let media = match &job.source {
+        PlaybackSource::Media(media) => Some(media),
+        PlaybackSource::Demo => None,
+    };
+    original::replace_audio(
+        media,
+        t,
+        &job.settings,
+        &job.video,
+        binaural_file.as_deref(),
+        &result,
+        stop,
+    )?;
+    offline::check_cancel(stop)?;
+    if job.replace {
+        result.persist(&job.output)
+    } else {
+        result.persist_noclobber(&job.output)
     }
     .map_err(|e| format!("Save {}: {e}", job.output.display()))?;
     progress("Complete", total, epoch);

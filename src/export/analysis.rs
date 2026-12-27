@@ -194,6 +194,73 @@ pub(super) fn measure(
     })
 }
 
+/// Measure loudness and optionally cache stereo binaural PCM without touching
+/// the GPU or video pipeline (used for lossless video-copy audio replacement).
+#[allow(
+    dead_code,
+    reason = "used by lossless video-copy audio remux workflows and tests"
+)]
+pub(super) fn measure_audio_only(
+    source: &crate::decoder::PlaybackSource,
+    timeline: crate::backend::offline::Timeline,
+    binaural: crate::backend::offline::Binaural<'_>,
+    rate: u32,
+    open_cache: impl FnOnce() -> Option<File>,
+    stop: &AtomicBool,
+    mut report: impl FnMut(&str, u64),
+) -> Result<(Option<f32>, Option<CachedAudio>), String> {
+    let stage = "Measuring stereo loudness";
+    offline::check_cancel(stop)?;
+    report(stage, 0);
+    let mut meter = ebur128::EbuR128::new(2, rate, ebur128::Mode::I | ebur128::Mode::TRUE_PEAK)
+        .map_err(|e| e.to_string())?;
+    let mut cache = open_cache().map(|f| BufWriter::with_capacity(AUDIO_IO_BUFFER_BYTES, f));
+    let mut total_frames = 0u64;
+    offline::walk(
+        source,
+        timeline,
+        Some(binaural),
+        offline::Pictures::Off,
+        stop,
+        |event| {
+            match event {
+                Event::Stereo(pcm) => {
+                    meter.add_frames_f32(pcm).map_err(|e| e.to_string())?;
+                    if let Some(out) = &mut cache
+                        && out.write_all(bytemuck::cast_slice(pcm)).is_err()
+                    {
+                        cache = None;
+                    }
+                    total_frames += (pcm.len() / 2) as u64;
+                }
+                Event::Picture(..) => {}
+                Event::Position(pos) => report(
+                    stage,
+                    u64::try_from(
+                        u128::from(timeline.frame_count())
+                            * u128::from(pos.saturating_sub(timeline.start))
+                            / u128::from(timeline.end - timeline.start),
+                    )
+                    .expect("bounded clip position"),
+                ),
+            }
+            Ok(())
+        },
+    )?;
+    let gain = Some(normalization_gain(&meter)?);
+    let cached_audio = cache.and_then(|out| {
+        let mut file = out.into_inner().ok()?;
+        file.rewind().ok()?;
+        Some(CachedAudio {
+            reader: BufReader::with_capacity(AUDIO_IO_BUFFER_BYTES, file),
+            sent_frames: 0,
+            total_frames,
+            scratch: Vec::new(),
+        })
+    });
+    Ok((gain, cached_audio))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

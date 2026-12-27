@@ -37,15 +37,55 @@ pub(super) fn mux(
     let PlaybackSource::Media(media) = &job.source else {
         return Err("Missing original media".into());
     };
-    let file = media.open()?;
-    let layout = Layout {
-        rate: job.timeline.rate,
-        frames: job.timeline.end,
-        dual: job.settings.audio_mode == AudioMode::Dual,
-        original_first: job.settings.first_audio == AudioTrack::Original,
-        original_default: job.settings.default_audio == AudioTrack::Original,
-        alternate_group: job.settings.alternate_group,
+    let layout = layout(job.timeline, &job.settings);
+    with_source(media, layout, stop, |source, stop| {
+        remux::mux(video, output, source, layout, stop)
+    })
+}
+
+#[allow(
+    dead_code,
+    reason = "used by lossless video-copy audio remux workflows and tests"
+)]
+pub(super) fn replace_audio(
+    media: Option<&crate::media::MediaSource>,
+    timeline: Timeline,
+    settings: &super::Config,
+    video: &Path,
+    binaural: Option<&Path>,
+    output: &Path,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    if !settings.audio_mode.original() {
+        return remux::replace_audio(video, binaural, output, None, stop);
+    }
+    let Some(media) = media else {
+        return Err("Missing original media".into());
     };
+    let layout = layout(timeline, settings);
+    with_source(media, layout, stop, |source, stop| {
+        remux::replace_audio(video, binaural, output, Some((source, layout)), stop)
+    })
+}
+
+fn layout(timeline: Timeline, settings: &super::Config) -> Layout {
+    Layout {
+        rate: timeline.rate,
+        frames: timeline.end,
+        dual: settings.audio_mode == AudioMode::Dual,
+        original_first: settings.first_audio == AudioTrack::Original,
+        original_default: settings.default_audio == AudioTrack::Original,
+        alternate_group: settings.alternate_group,
+    }
+}
+
+fn with_source<T>(
+    media: &crate::media::MediaSource,
+    layout: Layout,
+    stop: &Arc<AtomicBool>,
+    run: impl for<'a> FnOnce(Source<'a>, &'a AtomicBool) -> Result<T, String>,
+) -> Result<T, String> {
+    let file = media.open()?;
     let format = match file.codec()? {
         MediaCodec::Ac4 if file.is_raw() => Format::RawAc4,
         MediaCodec::Ac4 => {
@@ -76,28 +116,22 @@ pub(super) fn mux(
                     .map(|p| p.map(|v| v.bytes))
                     .map_err(|e| e.to_string())
             };
-            return remux::mux(
-                video,
-                output,
+            return run(
                 Source::Caf {
                     cookie: &cookie,
                     priming,
                     next: &mut next,
                 },
-                layout,
                 stop,
             );
         }
     };
-    remux::mux(
-        video,
-        output,
+    run(
         Source::File {
             format,
             size: file.file_len(),
             reader: &mut file.reader(),
         },
-        layout,
         stop,
     )
 }
