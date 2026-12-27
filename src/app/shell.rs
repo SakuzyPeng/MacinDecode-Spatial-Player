@@ -232,6 +232,9 @@ impl Shell {
     pub fn ask_into(&mut self, page: Page) {
         self.asked = Some(Turn::Into(page));
     }
+    pub(super) fn turn_requested(&self) -> bool {
+        self.asked.is_some()
+    }
     /// Go where the pass that is over has asked to go.
     pub fn turn(&mut self) -> Step {
         match self.asked.take() {

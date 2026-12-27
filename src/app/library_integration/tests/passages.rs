@@ -581,6 +581,25 @@ fn an_album_placeholder_keeps_its_icon_size_between_the_list_and_the_header() {
 }
 
 #[test]
+fn stage_request_on_the_album_deadline_returns_to_the_visible_page() {
+    let mut window = Window::library();
+    window.app.shell.open(Page::Albums);
+    let at = covers(&window.rest())[0].center();
+    window.click(at);
+    assert_eq!(window.app.shell.page, Page::Albums);
+
+    // Page shortcuts queue the turn before draw_pages runs.
+    window.app.shell.ask(Page::Stage);
+    window.pass_after(0.123, vec![]);
+    assert_eq!(window.app.shell.page, Page::Stage);
+    window.rest();
+    window.ask(Page::Stage);
+    window.rest();
+    assert_eq!(window.app.shell.page, Page::Albums);
+    assert!(!window.app.shell.can_go_back());
+}
+
+#[test]
 fn a_double_click_on_a_cover_plays_and_leaves_the_wall_as_it_was() {
     for gap in [0.05, 0.11, 0.16, 0.2] {
         let (dir, app, ctx) = library_scan::playback_album();

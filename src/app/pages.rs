@@ -962,8 +962,15 @@ impl PlayerApp {
                 }
             }
         }
-        self.open_pending(root, now);
-        self.second_click(root, now);
+        // A page key or rail action takes priority even on the pass when
+        // the album's hold expires. Keep the last drawn page in history.
+        if self.shell.turn_requested() {
+            self.shell.pages.pending_open = None;
+            self.shell.pages.opened = None;
+        } else {
+            self.open_pending(root, now);
+            self.second_click(root, now);
+        }
     }
 
     fn open_pending(&mut self, root: &egui::Ui, now: f64) {
