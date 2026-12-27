@@ -431,6 +431,66 @@ fn a_leading_empty_video_edit_cannot_shift_the_replacement_audio() {
 }
 
 #[test]
+#[ignore = "requires ffmpeg and ffprobe to create and inspect a ProRes timecode track"]
+fn replacement_preserves_timecode_payload_and_video_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("source.mov");
+    let base = root.join("timecode.mov");
+    video(&src, Audio::Silent, true, false, SAMPLES);
+    let result = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&src)
+        .args(["-c", "copy", "-timecode", "10:00:00:00"])
+        .arg(&base)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let bin = root.join("bin.mov");
+    let mut writer =
+        macindecode_video_export::AudioWriter::open(&bin, true, Audio::Alac, 48_000, 30).unwrap();
+    writer.audio(&vec![0.25; 2 * SAMPLES as usize]).unwrap();
+    writer.finish().unwrap();
+    let stop = AtomicBool::new(false);
+    let mut input = base.clone();
+    for first in [false, true] {
+        let out = root.join(format!("new-{first}.mov"));
+        remux::replace_audio(
+            &input,
+            Some(&bin),
+            &out,
+            Some((
+                Source::File {
+                    format: Format::RawEc3,
+                    size: JOC.len() as u64,
+                    reader: &mut Cursor::new(JOC),
+                },
+                Layout {
+                    original_first: first,
+                    ..layout()
+                },
+            )),
+            &stop,
+        )
+        .unwrap();
+        assert_eq!(data(&base, "0:v:0"), data(&out, "0:v:0"));
+        assert_eq!(data(&base, "0:d:0"), data(&out, "0:d:0"));
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        let info: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let tracks = info["streams"].as_array().unwrap();
+        assert_eq!(tracks.len(), 4);
+        assert_eq!(tracks[0]["tags"]["timecode"], "10:00:00:00");
+        assert_eq!(tracks[3]["codec_tag_string"], "tmcd");
+        assert_eq!(tracks[if first { 1 } else { 2 }]["codec_name"], "eac3");
+        input = out;
+    }
+}
+
+#[test]
 fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
     let dir = tempfile::tempdir().unwrap();
     let video_src = dir.path().join("source.mov");
