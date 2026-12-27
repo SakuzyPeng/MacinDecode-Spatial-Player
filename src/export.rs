@@ -141,9 +141,10 @@ impl CachedAudio {
         writer: &mut macindecode_video_export::AudioWriter,
     ) -> Result<(), String> {
         while self.sent_frames < self.total_frames {
-            let chunk_frames =
-                usize::try_from((self.total_frames - self.sent_frames).min(AUDIO_CHUNK_FRAMES as u64))
-                    .expect("bounded chunk frame count");
+            let chunk_frames = usize::try_from(
+                (self.total_frames - self.sent_frames).min(AUDIO_CHUNK_FRAMES as u64),
+            )
+            .expect("bounded chunk frame count");
             self.scratch.resize(chunk_frames * 2, 0.0);
             self.reader
                 .read_exact(bytemuck::cast_slice_mut(&mut self.scratch))

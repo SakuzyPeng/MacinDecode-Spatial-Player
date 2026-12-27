@@ -177,7 +177,8 @@ fn library() -> Result<libloading::Library, String> {
     // SAFETY: remux_bridge_version matches the bundled remux.c bridge.
     let bridge = unsafe {
         lib.get::<unsafe extern "C" fn() -> u32>(b"remux_bridge_version\0")
-            .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?()
+            .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?(
+        )
     };
     if bridge != 3 {
         return Err(format!("Unsupported remux bridge version {bridge}"));
@@ -315,8 +316,8 @@ pub fn replace_audio<'a>(
     let lib = library()?;
     // SAFETY: the function belongs to the loaded versioned bridge, which
     // stays loaded through all calls, including error cleanup.
-    let replace = unsafe { lib.get::<ReplaceAudio>(b"remux_replace_audio\0") }
-        .map_err(|e| e.to_string())?;
+    let replace =
+        unsafe { lib.get::<ReplaceAudio>(b"remux_replace_audio\0") }.map_err(|e| e.to_string())?;
     let mut state_slot = None;
     let mut input_slot = None;
     if let Some((source, layout)) = original {
@@ -369,9 +370,7 @@ pub fn replace_audio<'a>(
                 .as_ref()
                 .map_or(std::ptr::null(), std::ptr::from_ref),
             video.as_ptr(),
-            binaural
-                .as_ref()
-                .map_or(std::ptr::null(), |p| p.as_ptr()),
+            binaural.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
             directory.as_ptr(),
             output.as_ptr(),
             error.as_mut_ptr(),

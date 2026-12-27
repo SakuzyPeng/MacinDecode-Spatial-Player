@@ -370,8 +370,14 @@ fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
 
     // Binaural-only replacement strips original track and keeps video.
     let bin_out = dir.path().join("replaced-bin.mov");
-    remux::replace_audio(&dual_out, Some(&bin_file), &bin_out, None, &AtomicBool::new(false))
-        .unwrap();
+    remux::replace_audio(
+        &dual_out,
+        Some(&bin_file),
+        &bin_out,
+        None,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     let bytes = std::fs::read(&bin_out).unwrap();
     assert!(bytes.windows(8).any(|s| s == b"Binaural"));
     assert!(!bytes.windows(8).any(|s| s == b"Original"));
