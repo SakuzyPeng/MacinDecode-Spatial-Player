@@ -50,10 +50,7 @@ fn main() {
 fn headless_export() -> Option<Result<(), String>> {
     let arg = std::env::args_os().nth(1)?;
     let mode = match arg.to_str()? {
-        "--check-project"
-        | "--project-schema"
-        | "--export-project"
-        | "--snapshot-project"
+        "--check-project" | "--project-schema" | "--export-project" | "--snapshot-project"
         | "--remux-audio" => "project-export",
         "--export-master" => "master-export",
         _ => return None,
