@@ -183,6 +183,26 @@ impl Renderer {
             self.art = Some(pic.clone());
             self.group = None;
         }
+        self.upload(device, queue);
+    }
+
+    #[cfg(test)]
+    pub(super) fn prepare_test_glyphs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: [u32; 2],
+        atlas: &[u8],
+        vertices: Vec<Vertex>,
+    ) {
+        self.atlas = texture(device, size, 1);
+        write(queue, &self.atlas, 0, [0, 0], size, atlas);
+        self.group = None;
+        self.vertices = vertices;
+        self.upload(device, queue);
+    }
+
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if self.group.is_none() {
             let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
             self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -100,6 +100,7 @@ pub struct Config {
     pub bitrate: i64,
     pub prores: bool,
     pub hdr: bool,
+    pub faststart: bool,
     pub audio: Audio,
     pub audio_rate: u32,
     pub software: bool,
@@ -241,6 +242,7 @@ impl Writer {
             dv_level,
             audio_codec: c.audio as i32,
             audio_rate: c.audio_rate as i32,
+            faststart: (c.faststart && !c.prores).into(),
             bitrate: c.bitrate,
         };
         let mut errors = Vec::new();
@@ -363,6 +365,74 @@ impl Drop for Writer {
     }
 }
 
+/// Audio-only MP4/MOV writer used when replacing audio tracks on an existing
+/// video container without initializing a video encoder or GPU.
+pub struct AudioWriter {
+    api: Arc<Api>,
+    handle: Handle,
+}
+
+impl AudioWriter {
+    pub fn open(
+        path: &Path,
+        prores: bool,
+        audio: Audio,
+        audio_rate: u32,
+        fps: u32,
+    ) -> Result<Self, String> {
+        if audio == Audio::Silent
+            || (audio == Audio::Flac && prores)
+            || audio_rate == 0
+            || audio_rate > 192_000
+            || !(1..=120).contains(&fps)
+        {
+            return Err("Invalid audio-only export settings".into());
+        }
+        let api = Api::load()?;
+        let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let opts = Options {
+            width: 0,
+            height: 0,
+            fps: fps as i32,
+            prores: prores.into(),
+            hdr: 0,
+            dv_level: 0,
+            audio_rate: audio_rate as i32,
+            audio_codec: audio as i32,
+            faststart: 0,
+            bitrate: 0,
+        };
+        let mut handle = std::ptr::null_mut();
+        let code = unsafe { (api.open_audio)(&opts, path.as_ptr(), &raw mut handle) };
+        if let Err(e) = api.check(code, "Open audio encoder") {
+            unsafe { (api.free)(handle) };
+            return Err(e);
+        }
+        Ok(Self { api, handle })
+    }
+
+    pub fn audio(&mut self, stereo: &[f32]) -> Result<(), String> {
+        if !stereo.len().is_multiple_of(2) {
+            return Err("Incomplete stereo sample".into());
+        }
+        self.api.check(
+            unsafe { (self.api.audio)(self.handle, stereo.as_ptr(), stereo.len() / 2) },
+            "Encode audio",
+        )
+    }
+
+    pub fn finish(self) -> Result<(), String> {
+        self.api
+            .check(unsafe { (self.api.finish)(self.handle, 0) }, "Finalize audio")
+    }
+}
+
+impl Drop for AudioWriter {
+    fn drop(&mut self) {
+        unsafe { (self.api.free)(self.handle) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,6 +505,7 @@ mod tests {
             bitrate: 1_000_000,
             prores: false,
             hdr: true,
+            faststart: true,
             audio: Audio::Silent,
             audio_rate: 48_000,
             software: false,
@@ -483,6 +554,7 @@ mod tests {
             dv_level: 0,
             audio_rate: 48_000,
             audio_codec: 0,
+            faststart: 1,
             bitrate: 18_000_000,
         };
         const NAME: &str = "test-hardware-encoder";

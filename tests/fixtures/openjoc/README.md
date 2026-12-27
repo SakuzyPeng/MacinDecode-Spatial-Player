@@ -50,6 +50,15 @@ OpenJOC's full set of compatibility deviations. In the second half both
 payloads are frame-aligned and omit codec data, leaving just the two codec-data
 deviations. The dependent frame sizes and CRCs reflect the new metadata.
 
+`warp3-alternate-id.ec3` and `warp3-no-oamd-lfe.ec3` each use the first
+I0+D0 pair of `seek-binding-change.ec3` with the D0 CRC updated. The first
+sets the alternate object data flag and inserts a four-bit zero ID at the
+start of each element, dropping four trailing zero bits from each. The carrier
+classifier requires the opaque trim's ID to be absent. The second keeps
+the original trim and sets the complexity index to 15 for 15 inactive
+dynamic objects. The carrier passes classification, then row binding
+fails because OAMD has no leading LFE.
+
 `split-skip-joc.ec3` starts with the upstream synthetic `legacy-flat7x.ec3`
 access unit. It repeats the same audio with JOC sequence count 2 and adds an
 unrelated 438-byte payload to the EMDF container. The second dependent frame

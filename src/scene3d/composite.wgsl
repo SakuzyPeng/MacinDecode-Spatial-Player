@@ -22,3 +22,17 @@ fn fragment_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Resolving against transparent black gives premultiplied alpha at MSAA edges.
     return textureSample(scene, scene_sampler, in.uv);
 }
+
+// The mean of what falls on each pixel of a picture that is shown smaller than
+// it was drawn. Lines thinner than a pixel stay whole.
+@fragment
+fn fragment_scaled(in: VertexOutput) -> @location(0) vec4<f32> {
+    let across = dpdx(in.uv);
+    let down = dpdy(in.uv);
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < 16u; i++) {
+        let at = vec2<f32>(f32(i & 3u), f32(i >> 2u)) / 4.0 - 0.375;
+        sum += textureSampleLevel(scene, scene_sampler, in.uv + at.x * across + at.y * down, 0.0);
+    }
+    return sum / 16.0;
+}

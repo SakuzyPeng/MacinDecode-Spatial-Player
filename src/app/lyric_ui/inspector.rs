@@ -1,5 +1,4 @@
-//! The inspector and toolbar edit the same preferences and playback cursor.
-//! Opening either must never switch the track or start a second lyrics clock.
+//! The stage lyrics panel shares the playing track and its lyrics clock.
 use super::{Loader, Picker, PlayerApp, egui};
 use crate::app::{
     pages, panel, settings_rows as rows,
@@ -7,12 +6,11 @@ use crate::app::{
 };
 use crate::i18n::tr;
 use crate::lyrics::{self, Assets, Lift, LyricsDocument, Mode, Style, Translation};
-use crate::ui_kit::{self, BadgeTone, BannerTone, menu};
-use egui::RichText;
+use crate::ui_kit::{self, BadgeTone, BannerTone};
 use std::path::{Path, PathBuf};
 
 use crate::theme;
-use egui::{Rect, Sense, vec2};
+use egui::{Rect, vec2};
 use rows::Style as ButtonStyle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -23,11 +21,6 @@ pub(super) enum Tab {
     Source,
 }
 const WIDTH: f32 = 368.;
-/// The quick controls under the toolbar's button: the inspector without its
-/// line, so that their rows are the same.
-const QUICK_WIDTH: f32 = WIDTH - 1.;
-/// Half of the 93 pt dock, as every row of a footer.
-const DOCK_ROW: f32 = 46.;
 const OFFSET_LIMIT: i32 = 600_000;
 
 impl PlayerApp {
@@ -116,7 +109,7 @@ impl PlayerApp {
                         Tab::Display => {
                             panel::section(ui, &tr::lyrics_display_surface());
                             let style = &mut self.preferences.lyrics.style;
-                            style.display_controls(ui, None, false);
+                            style.display_controls(ui, None);
                             if let Some(label) = presets(ui, style) {
                                 self.lyrics.notify(ui.ctx(), BadgeTone::Success, move || {
                                     tr::lyrics_preset_applied(label())
@@ -168,9 +161,12 @@ impl PlayerApp {
         let bottom = dock.with_min_y(dock.center().y);
         let assets = self.current_assets().cloned();
         let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) else {
-            panel::inline(ui, top.shrink2(vec2(10., 0.)), |ui| {
-                source_badge(ui, &self.lyrics.load);
-            });
+            let state = if assets.is_some() {
+                tr::lyrics_none_hint()
+            } else {
+                source_status(&self.lyrics.load).0
+            };
+            rows::text(ui, top, &state, theme::TEXT_SECONDARY);
             let enabled = !self.lyrics.load.path.as_os_str().is_empty();
             let [link, reload] = rows::cut(ui, bottom, bottom.width() / 2.);
             if rows::action(ui, link, &tr::lyrics_link(), ButtonStyle::Primary, enabled).clicked() {
@@ -257,76 +253,6 @@ impl PlayerApp {
         self.set_lyric_offset(offset);
     }
 
-    pub(in crate::app) fn lyric_menu_name(&self) -> String {
-        let assets = self.display_assets();
-        let style = self.preferences.lyrics.style;
-        if assets.is_some_and(|a| a.lyrics.is_some()) {
-            match style.mode {
-                Mode::Off => tr::lyrics_mode_off(),
-                Mode::Subtitles => tr::lyrics_mode_subtitles(),
-                Mode::Screen => tr::lyrics_mode_screen(),
-                Mode::Wall => tr::lyrics_menu_wall(),
-                Mode::Page => tr::lyrics_title(),
-            }
-        } else if assets.is_some_and(|a| a.art.is_some()) && style.cover_on_stage() {
-            tr::lyrics_menu_album()
-        } else {
-            tr::lyrics_title()
-        }
-    }
-
-    pub(in crate::app) fn lyric_menu(&mut self, ui: &mut egui::Ui) {
-        let assets = self.current_assets().cloned();
-        let button = ui
-            .button(self.lyric_menu_name())
-            .on_hover_text(tr::lyrics_quick_controls());
-        // The inspector's own rows, ruled to the edges.
-        menu::panel(&button, QUICK_WIDTH, |ui| {
-            ui_kit::compact_controls(ui);
-            ui.spacing_mut().item_spacing.y = 0.;
-            let title = rows::band(ui, DOCK_ROW);
-            rows::text(ui, title, &tr::lyrics_title(), theme::TEXT);
-            let (status, tone) = source_status(&self.lyrics.load);
-            ui.painter().text(
-                title.right_center() - vec2(10., 0.5),
-                egui::Align2::RIGHT_CENTER,
-                status,
-                egui::FontId::proportional(11.5),
-                match tone {
-                    BadgeTone::Success => ui_kit::SUCCESS_TEXT,
-                    BadgeTone::Accent => theme::ACCENT_TEXT,
-                    _ => theme::LABEL,
-                },
-            );
-            let style = &mut self.preferences.lyrics.style;
-            // 46 pt choices with the inset of the text above them.
-            let modes = rows::ruled_band(ui, 46. + 16., theme::RULE_SOFT);
-            style.mode_buttons(&mut rows::child(ui, modes.shrink2(vec2(10., 8.))), false);
-            style.display_controls(ui, None, true);
-            if let Some(doc) = assets.as_ref().and_then(|a| a.lyrics.as_ref()) {
-                self.lyric_sync(ui, doc);
-            }
-            let (footer, _) = ui.allocate_exact_size(vec2(QUICK_WIDTH, DOCK_ROW), Sense::hover());
-            let label = tr::lyrics_full_panel();
-            let open =
-                Rect::from_center_size(footer.center(), vec2(pages::button_width(ui, &label), 30.));
-            let open = open.translate(vec2(footer.right() - 10. - open.right(), 0.));
-            if pages::button(ui, open, &label, true, true).clicked() {
-                self.lyrics.open = true;
-                ui.close();
-                ui.ctx().request_repaint();
-            }
-            if let Some(a) = &assets {
-                let file = footer
-                    .with_min_x(footer.left() + 10.)
-                    .with_max_x(open.left() - 10.);
-                panel::inline(ui, file, |ui| {
-                    origin(ui, a, &self.lyrics.load.path, &self.preferences.lyrics);
-                });
-            }
-        });
-    }
-
     fn lyric_source(&mut self, ui: &mut egui::Ui) {
         panel::section(ui, &tr::lyrics_source_sync());
         let song = self.lyrics.load.path.clone();
@@ -344,16 +270,13 @@ impl PlayerApp {
             });
         }
         let (_, kind) = panel::row(ui, &tr::lyrics_source_kind());
-        panel::inline(ui, kind.shrink2(vec2(7., 0.)), |ui| {
-            source_badge(ui, &self.lyrics.load);
-        });
+        let (status, colour) = source_status(&self.lyrics.load);
+        rows::text(ui, kind, &status, colour);
         if let Some(a) = &assets {
             let (_, track) = panel::row(ui, &tr::lyrics_source_title());
             rows::text(ui, track, &a.title, theme::TEXT);
             let (_, source) = panel::row(ui, &tr::lyrics_source_file());
-            panel::inline(ui, source.shrink2(vec2(10., 0.)), |ui| {
-                origin(ui, a, &song, &self.preferences.lyrics);
-            });
+            origin(ui, source, a, &song, &self.preferences.lyrics);
         }
         panel::section(ui, &tr::lyrics_source_actions());
         let actions = panel::line(ui);
@@ -440,19 +363,6 @@ impl PlayerApp {
             return true;
         }
         false
-    }
-
-    fn lyric_sync(&mut self, ui: &mut egui::Ui, doc: &LyricsDocument) {
-        let row = rows::band(ui, DOCK_ROW);
-        if !doc.timed {
-            panel::inline(ui, row.shrink2(vec2(10., 0.)), |ui| {
-                plain_pager(ui, &mut self.lyrics.page, doc.lines.len());
-            });
-            return;
-        }
-        let mut offset = self.lyric_offset();
-        offset_row(ui, row, doc, &mut offset);
-        self.set_lyric_offset(offset);
     }
 }
 
@@ -541,20 +451,16 @@ fn motion(ui: &mut egui::Ui, prefs: &mut lyrics::Preferences, album: bool) {
     );
 }
 
-fn source_badge(ui: &mut egui::Ui, load: &Loader) {
-    let (status, tone) = source_status(load);
-    ui_kit::badge(ui, &status, tone);
-}
-
-/// What the current track has in the way of lyrics.
-fn source_status(load: &Loader) -> (String, BadgeTone) {
+/// What the current track has in the way of lyrics, and the colour to say it
+/// in. It is a reading like those around it, not a box in their row.
+fn source_status(load: &Loader) -> (String, egui::Color32) {
     let Some(assets) = load.get() else {
         let status = if load.pending() {
             tr::lyrics_loading()
         } else {
             tr::lyrics_open_track()
         };
-        return (status, BadgeTone::Neutral);
+        return (status, theme::LABEL);
     };
     let Some(doc) = &assets.lyrics else {
         let status = if assets.art.is_some() {
@@ -562,19 +468,26 @@ fn source_status(load: &Loader) -> (String, BadgeTone) {
         } else {
             tr::lyrics_none_found()
         };
-        return (status, BadgeTone::Neutral);
+        return (status, theme::LABEL);
     };
     let lines = doc.lines.len();
     if !doc.timed {
-        (tr::lyrics_plain_text(lines), BadgeTone::Accent)
+        (tr::lyrics_plain_text(lines), theme::ACCENT_TEXT)
     } else if doc.lines.iter().any(|l| !l.spans.is_empty()) {
-        (tr::lyrics_word_timing(lines), BadgeTone::Success)
+        (tr::lyrics_word_timing(lines), ui_kit::SUCCESS_TEXT)
     } else {
-        (tr::lyrics_line_timing(lines), BadgeTone::Success)
+        (tr::lyrics_line_timing(lines), ui_kit::SUCCESS_TEXT)
     }
 }
 
-fn origin(ui: &mut egui::Ui, assets: &Assets, song: &Path, prefs: &lyrics::Preferences) {
+/// The file the lyrics were read from, and all of its path on hover.
+fn origin(
+    ui: &mut egui::Ui,
+    cell: Rect,
+    assets: &Assets,
+    song: &Path,
+    prefs: &lyrics::Preferences,
+) {
     let path = assets.origin.as_deref().unwrap_or(song);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let source = if assets.manual_failed {
@@ -588,8 +501,7 @@ fn origin(ui: &mut egui::Ui, assets: &Assets, song: &Path, prefs: &lyrics::Prefe
     } else {
         tr::lyrics_origin_track(name)
     };
-    ui.add(egui::Label::new(RichText::new(source).weak()).truncate())
-        .on_hover_text(path.display().to_string());
+    rows::text(ui, cell, &source, theme::LABEL).on_hover_text(path.display().to_string());
 }
 
 pub(in crate::app) fn plain_pager(ui: &mut egui::Ui, page: &mut usize, count: usize) {
@@ -767,7 +679,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         for mut offset in [0, OFFSET_LIMIT, -OFFSET_LIMIT] {
-            let row = Rect::from_min_size(egui::Pos2::ZERO, vec2(QUICK_WIDTH, DOCK_ROW));
+            let row =
+                Rect::from_min_size(egui::Pos2::ZERO, vec2(WIDTH - 1., (BOTTOM_BAND - 1.) / 2.));
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui_kit::compact_controls(ui);
                 offset_row(ui, row, &doc, &mut offset);

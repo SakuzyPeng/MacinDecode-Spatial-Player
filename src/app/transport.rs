@@ -270,7 +270,7 @@ impl PlayerApp {
                 if let Some(command) = command(action) {
                     self.run_transport(command);
                 } else if let Some(page) = Page::of(action) {
-                    self.shell.follow_key(page);
+                    self.shell.ask(page);
                 }
             }
         }

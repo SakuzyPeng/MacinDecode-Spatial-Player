@@ -1583,6 +1583,213 @@ fn queue_and_diagnostics_reopen_a_folded_column_without_dismissing_a_wide_inspec
     assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
 }
 
+/// The 6 pt marks of messages in one colour.
+fn message_marks(frame: &egui::FullOutput, colour: egui::Color32) -> Vec<egui::Rect> {
+    let marks = frame.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == colour && r.rect.size() == egui::Vec2::splat(6.) => {
+            Some(r.rect)
+        }
+        _ => None,
+    });
+    marks.collect()
+}
+
+#[test]
+fn a_folded_column_leaves_the_track_and_its_messages_beside_back() {
+    use crate::app::NOTICE_DELAY;
+    use crate::theme;
+    let dir = tempfile::tempdir().unwrap();
+    let album = dir.path().join("Album");
+    std::fs::create_dir(&album).unwrap();
+    let (mut app, ctx) = load_display_track(&album, false);
+    ctx.enable_accesskit();
+    app.scene_renderer_ready = true;
+    app.shell.stage_collapsed = true;
+    app.shell.stage_pane = Pane::Diagnostics;
+    app.status = StatusLine::quiet();
+    let _ = ui_frame(&mut app, &ctx, 0., vec![]);
+    let quiet = ui_frame(&mut app, &ctx, 0.1, vec![]);
+    let [title, artist] = ["header", "Album"].map(|text| visible_label(&quiet, text));
+    let back = named(&quiet, &tr::shell_back_to_library());
+    let queue = named(&quiet, &tr::shell_queue());
+    // Both lines begin together and are level with Back as a pair.
+    assert!((title.left() - artist.left()).abs() < 1.5);
+    assert!((title.top().midpoint(artist.bottom()) - back.y).abs() < 2.);
+    assert!(title.left() > back.x + 25. && title.right() < queue.x - 25.);
+
+    // What the column would say takes the place of the artist: work that goes
+    // on for a while, and a warning at once.
+    app.status = StatusLine::notice("Buffering");
+    app.notice_since = Some(Instant::now());
+    let soon = ui_frame(&mut app, &ctx, 0.2, vec![]);
+    assert_eq!(visible_label(&soon, "Album"), artist);
+    app.notice_since = Instant::now().checked_sub(NOTICE_DELAY);
+    let notice = ui_frame(&mut app, &ctx, 0.3, vec![]);
+    let at = visible_label(&notice, "Buffering").center();
+    click_widget(&mut app, &ctx, at, 0.4);
+    assert!(app.shell.stage_collapsed);
+    let reason = ["The audio endpoint was disconnected while it was playing."; 3].join(" ");
+    app.status = StatusLine::warning(reason.clone());
+    let warning = ui_frame(&mut app, &ctx, 0.5, vec![]);
+    for (frame, text, colour) in [
+        (&notice, "Buffering", theme::MUTED),
+        (&warning, &reason, theme::WARNING),
+    ] {
+        assert_eq!(visible_label(frame, "header"), title);
+        assert!(!painted_text(frame).iter().any(|(said, ..)| said == "Album"));
+        let line = visible_label(frame, text);
+        assert!((line.center().y - artist.center().y).abs() < 2.);
+        assert!(line.right() < queue.x - 25.);
+        let [mark] = message_marks(frame, colour)[..] else {
+            panic!("one mark for {text}");
+        };
+        assert!((mark.left() - title.left()).abs() < 1.5 && mark.right() < line.left());
+        // Letters that reach below the line do not count.
+        assert!((mark.center().y - artist.center().y).abs() < 1.);
+    }
+
+    // A press on the warning opens the column at the whole of it.
+    let at = visible_label(&warning, &reason).left_center() + egui::vec2(20., 0.);
+    click_widget(&mut app, &ctx, at, 0.6);
+    assert!(!app.shell.stage_collapsed);
+    let opened = ui_frame(&mut app, &ctx, 0.7, vec![]);
+    let whole = opened.shapes.iter().any(|s| match &s.shape {
+        egui::Shape::Text(t) => t.galley.job.text == reason && !t.galley.elided,
+        _ => false,
+    });
+    assert!(whole);
+
+    // The lyrics panel leaves no room for words in the smallest window. The
+    // mark is still there, and says the rest.
+    app.shell.stage_pane = Pane::NowPlaying;
+    app.lyrics.open = true;
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let small = Some(egui::vec2(crate::MIN_WINDOW_WIDTH, 620.));
+    let _ = viewport_frame(&mut app, &ctx, 0.8, vec![], small);
+    let narrow = viewport_frame(&mut app, &ctx, 0.9, vec![], small);
+    let said = |frame: &egui::FullOutput, text: &str| {
+        let mut texts = painted_text(frame).into_iter();
+        texts.any(|(said, ..)| said == text)
+    };
+    assert!(!said(&narrow, "header") && !said(&narrow, &reason));
+    let [mark] = message_marks(&narrow, theme::WARNING)[..] else {
+        panic!("one mark");
+    };
+    let back = named(&narrow, &tr::shell_back_to_library());
+    assert!((mark.center().y - back.y).abs() < 0.1);
+    let at = named(&narrow, &reason);
+    assert_eq!(at, mark.center());
+    for time in [1., 1.1] {
+        let events = vec![Event::PointerMoved(at)];
+        viewport_frame(&mut app, &ctx, time, events, small);
+    }
+    assert!(said(
+        &viewport_frame(&mut app, &ctx, 1.2, vec![], small),
+        &reason
+    ));
+    for (time, pressed) in [(1.3, true), (1.35, false)] {
+        let press = Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        viewport_frame(&mut app, &ctx, time, vec![press], small);
+    }
+    assert!(!app.lyrics.open);
+    assert_eq!(app.shell.stage_pane, Pane::Diagnostics);
+}
+
+/// Whatever is open beside the scene, nothing in the band touches anything
+/// else in it, and a warning always leaves a mark.
+#[test]
+fn the_band_of_a_folded_column_keeps_its_parts_apart_in_every_window() {
+    use crate::{i18n, theme};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(dir.path(), true);
+    app.scene_renderer_ready = true;
+    app.shell.stage_collapsed = true;
+    let reason = "The audio endpoint was disconnected. ".repeat(3);
+    app.status = StatusLine::warning(reason.clone());
+    ctx.enable_accesskit();
+    let height = 700.;
+    let mut words = [0; 2];
+    for language in i18n::Language::ALL {
+        i18n::with_language(language, || {
+            for (panel, bank, demo) in (0..8).map(|i| (i & 1 > 0, i & 2 > 0, i & 4 > 0)) {
+                app.lyrics.open = panel;
+                app.meter_bank_open = bank;
+                app.demo = demo;
+                for width in [920., 1004., 1060., 1180., 1512., 1920.] {
+                    let raw = || crate::ui_kit::tests::window(egui::vec2(width, height), 1.);
+                    let mut frame = egui::FullOutput::default();
+                    for _ in 0..2 {
+                        frame = ctx.run_ui(raw(), |ui| {
+                            app.draw_stage_column(ui, None);
+                            app.draw_meter_bank(ui, None);
+                            app.draw_scene(ui, None);
+                        });
+                        frame.textures_delta.clear();
+                    }
+                    let end = scene_width(&frame, height);
+                    let band = egui::Rect::from_min_max(
+                        egui::pos2(0., height - shell::BOTTOM_BAND),
+                        egui::pos2(end, height),
+                    );
+                    let marks = message_marks(&frame, theme::WARNING);
+                    let [mark] = marks[..] else {
+                        panic!("{width} {panel} {bank} {demo}: {marks:?}");
+                    };
+                    let mut parts = vec![mark];
+                    let mut buttons = Vec::new();
+                    for side in [26., 30.] {
+                        buttons.extend(crate::ui_kit::tests::boxes(&frame, band, side));
+                    }
+                    assert!(buttons.len() >= 10, "{buttons:?}");
+                    let press = named_area(&frame, &reason);
+                    assert!(press.contains_rect(mark) && press.height() >= 20.);
+                    assert!(!buttons.iter().any(|b| b.intersects(press)), "{press:?}");
+                    for (_, place, _) in painted_text(&frame) {
+                        let inside = buttons.iter().any(|b| b.contains(place.center()));
+                        if band.contains(place.center()) && !inside {
+                            parts.push(place);
+                        }
+                    }
+                    // The mark, two times, and the title over the message.
+                    let spoken = parts.len() == 5;
+                    assert!(spoken || parts.len() == 3, "{width}: {parts:?}");
+                    words[usize::from(spoken)] += 1;
+                    parts.extend(buttons);
+                    for (i, a) in parts.iter().enumerate() {
+                        assert!(band.contains_rect(*a), "{a:?} outside {band:?}");
+                        for b in &parts[..i] {
+                            assert!(!a.intersects(*b), "{width}: {a:?} touches {b:?}");
+                        }
+                    }
+                }
+            }
+        });
+    }
+    assert!(words.iter().all(|count| *count > 0), "{words:?}");
+}
+
+/// Where the scene ends to the right, by the rule over the band below it.
+fn scene_width(frame: &egui::FullOutput, height: f32) -> f32 {
+    let rule = height - shell::BOTTOM_BAND + 1.;
+    let ends = frame.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::LineSegment { points: [a, b], .. }
+            if a.x <= 0. && (a.y - rule).abs() < 1.1 && (b.y - a.y).abs() < 0.01 =>
+        {
+            Some(b.x)
+        }
+        _ => None,
+    });
+    ends.fold(0., f32::max)
+}
+
 #[test]
 fn narrow_stage_queue_recovers_the_sidebar_from_the_lyrics_inspector() {
     let dir = tempfile::tempdir().unwrap();

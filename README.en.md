@@ -52,8 +52,8 @@ and can receive [OSC `/ypr` from external trackers](docs/MANUAL.en.md#osc-head-t
 - **Fix tags and keep favourites.** Correct a wrong or missing tag in the player; the edit lives in the
   library and the audio file is never written. Songs, albums and artists can be favourites. Both survive
   renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).
-- **Watch the scene in 3D.** Every audio object moves in space as playback advances, from any angle
-  you like. One dBFS / LUFS-M button controls the scene and meter readings for all objects and LFE channel 0.
+- **Watch the scene in 3D.** Follow each audio object from any angle. Click **Meters** to open the meter bank.
+  One dBFS / LUFS-M switch controls the scene and meter readings for all objects and LFE channel 0.
 - **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one click, so you can
   tell a file problem from a device problem.
 - **Play the built-in demo.** Click the **Built-in demo** tile on the Albums page and something is playing without a file of
@@ -75,15 +75,15 @@ For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker
 
 ## Lyrics and covers
 
-Play a track with lyrics to see the current line and its translation below the scene. Open
-**Subtitles** in the scene toolbar to switch to a 3D screen, a lyric wall or a lyrics-only page.
-Choose **Panel** to adjust appearance and timing, or drop an LRC, LRCX, [TTML](docs/examples/cues.ttml) or plain text file onto the stage.
+Play a track with lyrics to see the current line and its translation below the scene. Click **Lyrics** in the scene toolbar
+to switch to a 3D screen, a lyric wall or a lyrics-only page and adjust appearance and timing in the side panel.
+Drop an LRC, LRCX, [TTML](docs/examples/cues.ttml) or plain text file onto the stage to link it to the current track.
 Video export can include both lyrics and artwork.
 See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
 
 ## Exporting the object view
 
-Open a track or the built-in demo and choose **Export Video…** in the scene toolbar. Drag and zoom the preview, then trim the range. Use **Scene** for framing, **Color & HDR** for brightness and **Output** for format and audio presets. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
+Open a track or the built-in demo and choose **Export** in the scene toolbar. Drag and zoom the preview, then trim the range. Use **Scene** for framing, **Color & HDR** for brightness and **Output** for format and audio presets. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
 
 | Video format | Color | Binaural audio options |
 |---|---|---|
@@ -95,8 +95,6 @@ Under **Output → Audio track**, choose **Binaural** or **Video only**. For a f
 The default is MP4 in SDR. Select HDR to adjust highlight brightness under **Peak**. The Room or SAF HRTF setting supplies the binaural mix. Headphone HpTF is off by default. HEVC uses an available hardware encoder or an external FFmpeg with 10-bit libx265. The installers include the GPAC and FFmpeg libraries. Source builds verify the GPAC source and the prebuilt FFmpeg SDK against pinned SHA-256 hashes. [Export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
 
 Every option is described in the [user manual](docs/MANUAL.en.md#exporting-the-object-view).
-
-Experimental builds with `master-export` also accept [JSON projects](docs/EXPORT_PROJECT.md) via `--export-project`. Schedule shots, room and posture changes, artwork and captions on the source timeline. Animate the listener's head and binaural tracking independently. See the [JSON Schema](docs/export-project.schema.json) and [runnable short example](docs/examples/dual.json).
 
 ## Getting the app
 
@@ -130,7 +128,7 @@ Updates preserve playlists, settings, and imported SOFA files.
   `MacinDecode AC-4 Player.app` is not removed for you; move it to the Bin. Because the app identifier
   changed, macOS asks again for Bluetooth and motion permissions.
 
-Preview installers are not formally signed, so your system may say it cannot verify the developer.
+The installers are unsigned, so your system may say it cannot verify the developer.
 Make sure you downloaded them from this repository's release page. You only need the `.msi` or `.pkg`;
 the checksum and build information attachments do not need to be installed. You can also
 [build from source](#building-from-source).

@@ -229,6 +229,10 @@ pub struct Config {
     pub audio_mode: AudioMode,
     pub first_audio: AudioTrack,
     pub default_audio: AudioTrack,
+    /// Group dual audio tracks into a mutually exclusive alternate group
+    /// (enabled only on `default_audio`). Disable to leave both tracks enabled
+    /// and ungrouped for ingest pipelines that skip disabled tracks.
+    pub alternate_group: bool,
     pub mp4_audio: Sound,
     pub mov_audio: Sound,
     pub headphones: bool,
@@ -277,6 +281,7 @@ impl Default for Config {
             audio_mode: AudioMode::Binaural,
             first_audio: AudioTrack::Binaural,
             default_audio: AudioTrack::Binaural,
+            alternate_group: true,
             mp4_audio: Sound::Aac,
             mov_audio: Sound::Alac,
             headphones: false,
@@ -398,6 +403,9 @@ impl Config {
             bitrate: self.bitrate(),
             prores: self.prores,
             hdr: self.hdr,
+            // GPAC remuxes original/dual exports with moov ahead of mdat already;
+            // standalone MP4 exports rely on FFmpeg faststart to move moov forward.
+            faststart: !self.prores && !self.audio_mode.original(),
             audio: if self.audio_mode.binaural() {
                 match codec {
                     Sound::Aac => Audio::Aac,
@@ -458,11 +466,13 @@ mod tests {
             assert_eq!(loaded.audio_mode, mode);
             assert_eq!(loaded.first_audio, AudioTrack::Binaural);
             assert_eq!(loaded.default_audio, AudioTrack::Binaural);
+            assert!(loaded.alternate_group);
         }
         let config = Config {
             audio_mode: AudioMode::Dual,
             first_audio: AudioTrack::Original,
             default_audio: AudioTrack::Binaural,
+            alternate_group: false,
             ..Default::default()
         };
         let loaded: Config =
@@ -470,6 +480,30 @@ mod tests {
         assert_eq!(loaded.audio_mode, config.audio_mode);
         assert_eq!(loaded.first_audio, config.first_audio);
         assert_eq!(loaded.default_audio, config.default_audio);
+        assert!(!loaded.alternate_group);
+    }
+
+    #[test]
+    fn faststart_is_enabled_only_for_standalone_mp4_exports() {
+        for (prores, audio_mode, expected) in [
+            (false, AudioMode::Binaural, true),
+            (false, AudioMode::VideoOnly, true),
+            (false, AudioMode::Original, false),
+            (false, AudioMode::Dual, false),
+            (true, AudioMode::Binaural, false),
+            (true, AudioMode::Dual, false),
+        ] {
+            let config = Config {
+                prores,
+                audio_mode,
+                ..Default::default()
+            };
+            assert_eq!(
+                config.encoder(48_000).faststart,
+                expected,
+                "prores={prores}, mode={audio_mode:?}"
+            );
+        }
     }
 
     #[test]

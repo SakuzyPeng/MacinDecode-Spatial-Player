@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn embedded_ttml_uses_the_same_clock_and_ignores_xml_headers() {
-        let text=br#"<?xml version="1.0"?><tt><body><p begin="00:02.1" end="00:03">word</p></body></tt>"#;
+        let text = br#"<?xml version="1.0"?><tt><body><p begin="00:02.1" end="00:03">word</p></body></tt>"#;
         let lyric = atom(*b"\xa9lyr", &atom(*b"data", &[&[0; 8][..], text].concat()));
         let meta = atom(*b"meta", &[&[0; 4][..], &atom(*b"ilst", &lyric)].concat());
         let mut assets = Assets::default();

@@ -61,6 +61,12 @@ Apart from the stage page, the window has three parts:
   right, select an output device and a normalization mode. When there is room the bar also shows the gain calculated for the track. When the library or playback fails, the line under the
   title turns into the error, in red. The queue button opens [the queue](#the-queue), which holds whatever plays next.
 
+When you open the stage, its scene grows out of the thumbnail in the playback bar while a line draws the left column open.
+If nothing is playing, the cover in the thumbnail moves to the column instead. Leaving the stage, for whichever page, runs the
+same way back. When you open an album, its cover moves from where it was to the album's page, and returns to its place when you
+go back. Both take less than a third of a second. You can use the new page or go back while they run. All other pages switch at once.
+There are no transitions while your system is set to reduce motion.
+
 ### Keyboard shortcuts
 
 These are the default keys. Change any of them under **Settings → Shortcuts**.
@@ -224,9 +230,10 @@ file manager. The line under the list is the library's status, with **Retry** wh
 ### The stage
 
 The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
-Click the arrow on the sidebar’s right edge to collapse it. Back and the playback controls move to the bottom.
+Click the arrow on the sidebar’s right edge to collapse it. Back, the title and the playback controls move to the bottom.
 Click the arrow at the left edge of the stage to restore the same tab. Opening the queue or diagnostics also brings the sidebar back.
 Queue, Stream and Status scroll by whole rows. Visible rows share the spare height so the last row meets the table or message below.
+A queue of a few songs, or a stream report with a few rows left, keeps the same row height and leaves the rest empty.
 You can still scroll through a warning taller than the pane.
 The four rows above playback show codec, output, head tracking and loudness.
 The output row pairs the device with the renderer. Hover over the renderer for its current state.
@@ -237,7 +244,8 @@ The title, artist, album and year wrap into centred lines. The whole block sits 
 the board and the table. If the text exceeds the available height, scroll over it to read the rest.
 There is no status text while a track simply plays. A message takes one more row above the table when something
 takes longer than a second, when seeking is not possible yet, or when something went wrong. It leaves when that is
-over. A red one is a warning: click it to read all of it under **Status**.
+over. A red one is a warning: click it to read all of it under **Status**. While the sidebar is collapsed, the message
+stands below the title at the bottom, in place of the artist and album.
 On builds with silent scene preview, the stage indicates that there is no audio output even while paused or indexing.
 Click the current value in the table to change the device, head tracking source or normalization mode.
 System spatial audio controls the default device and head orientation. The head source is also read-only
@@ -257,15 +265,15 @@ again, click **×** or press `Esc` to return to the large cover.
   version, the system and the compiled features, ready to paste into a bug report.
 
 The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
-and the yaw), sit down / stand up, the reference-frame counts, the lyrics menu and panel, video export, and the
+and the yaw), sit down / stand up, the reference-frame counts, **Lyrics**, **Meters**, **Export**, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
-object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Panel** and **Recenter** can also move into the menu.
+object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Lyrics** and **Recenter** can also move into the menu.
 Opening the **meter bank** adds a 196 px column on the right: the title and both
 units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
 for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
 In a narrow window with the
-lyrics panel open, the column gives way to the scene and the way back and the controls move to a band along
-the bottom. Pressing the queue button then closes the lyrics panel and restores the sidebar.
+lyrics panel open, the column gives way to the scene. Back, the title and the controls move to a band along
+the bottom. Without room for text only the mark of a message remains; hover over it to read the message. Pressing the queue button then closes the lyrics panel and restores the sidebar.
 
 ### Settings
 
@@ -551,12 +559,10 @@ object's azimuth and elevation. With the system set to reduce motion, the view c
 
 ## Lyrics and covers
 
-The scene title row groups the counters, lyrics menu, export and recenter controls. At narrow
-widths the counters move into **…**. The first track with lyrics opens
-in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
+The first track with lyrics opens in **Subtitles**. Browsing the library leaves the playing track's lyrics and artwork in place.
 
-Click the current layout name for quick display and timing controls. Choose **Panel** or
-**Full panel →** to adjust settings beside the live stage. Narrow windows temporarily hide
+Click **Lyrics** in the scene toolbar to open the side panel. Click it again to close it.
+Narrow windows temporarily hide
 the meter bank first, then the left sidebar. Closing the inspector restores them.
 Use **Look** for layout and cover options, **Type** for typography and motion, and **Source** for linked files and the lyrics folder. The fixed dock shows current and next timed cues and the offset. Plain text gets line controls. When lyrics are absent, use the dock to link a file or reload.
 **Quick presets** offers minimal subtitles, a slate niche and an immersive page.
@@ -564,9 +570,9 @@ Use **Look** for layout and cover options, **Type** for typography and motion, a
 It keeps your file links and lyrics folder.
 
 **For tracks with artwork and no lyrics**, the cover appears in the stage sidebar by default.
-Open **Lyrics** in the scene title row and choose **Subtitles → Cover on wall** or
+Open **Lyrics → Look** and choose **Subtitles → Cover on wall** or
 **Screen → Cover on screen** to center the cover, title and artist on the display. You can
-also enable **Album cover** in **Wall** or **Page**. The menu then reads **Album**.
+also enable **Album cover** in **Wall** or **Page**.
 The subtitle band disappears, freeing up space for the scene.
 Lyrics return in the selected layout on the next track that has them. Tracks with neither
 lyrics nor artwork keep the object view.
@@ -580,16 +586,20 @@ lyrics nor artwork keep the object view.
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
 The subtitle band spans the scene column and vertically centers the original and translation
-together, or a single line on its own. The lyric highlights and pixel arrow use the same orange as the scene counters.
+together, or a single line on its own. Each row keeps its place from the moment it appears until it leaves, even while
+the translation comes and goes a little later. The lyric highlights and pixel arrow use the same orange as the scene counters.
+In every layout, a translation uses at most 75% of the fitted size of its original line. Longer translations shrink further to fit.
+When shown alone, the translation uses the main line’s size.
 The title and artist normally sit centered beneath the cover in the selected lyric typeface,
 with up to two lines each. In **Screen** mode with lyrics, wide displays center them to the
-right of the cover and allow up to three lines for the title. The artist's size follows the
+right of the cover, in letters as large as that column allows. A long title takes more lines before
+its letters get smaller. The artist's size follows the
 title. Long text wraps first, then ends with an ellipsis if it still doesn't fit.
 When artwork is missing or hidden, each line and its translation are centered across the page.
 **Page** centers the cover, title and artist together vertically. They fill the middle of the page when there are no lyrics.
 With lyrics, the group is centered in the left column or, on a narrow page, in the space above the lyrics.
 
-Choose where to show artwork on stage in the layout menu or **Panel**. The sidebar keeps its copy.
+Choose where to show artwork on stage under **Lyrics → Look**. The sidebar keeps its copy.
 Click either cover to enlarge it. **Page** remembers its own **Album cover** setting.
 It controls only the copy on the lyrics page. The sidebar cover stays visible.
 In other layouts, turning off **Album cover** hides both copies.
@@ -631,7 +641,7 @@ looks for cover, folder, front or album images beside the track.
 
 ### Source and timing
 
-Open **Panel → Source**. The player uses the first available source in this order.
+Open **Lyrics → Source**. The player uses the first available source in this order.
 
 1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
 2. Embedded MP4 lyrics.
@@ -648,11 +658,15 @@ the offset in the lyrics file and **Effective** shows the sum. Click **Align nex
 as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
-Lines without word timing light up together. Browse plain text with **Line** in the menu,
+Lines without word timing light up together. Browse plain text with **Line** at the bottom of the lyrics panel,
 scroll over **Wall** or **Page**, or hold Alt or Option while scrolling over the object scene.
 Plain text stays on the selected line.
 
-In a [TTML file](examples/cues.ttml), use `p` for each line and timed `span` elements for words or syllables. The player also recognizes TTML in embedded MP4 lyric text. Translations and romanization share the secondary line. The player uses its own layouts and draws the captions into the video. It does not reproduce TTML regions, styling or simultaneous lead parts.
+The player reads [TTML files](examples/cues.ttml) and TTML in embedded MP4 lyric text.
+Use one `p` per line and timed `span` elements for words or syllables. In the example, the second line starts
+at 0.5 seconds and its second span starts highlighting 450 ms later. Use `s` or `ms` for relative times.
+Apple-style lyric clocks use absolute track time. Translations and romanization share the secondary line.
+Playback and video export use the player's layout, highlight one lead line at a time and ignore TTML styling and regions.
 
 ### Type and motion
 
@@ -662,7 +676,8 @@ in time with the singing. **Word lift** offers Off, Single or Wave and defaults 
 of lift on the active character.
 
 The **Line transition** choices are Cut, Typewriter, Scan line, Glitch, Dissolve
-and Slide. The default is Slide with a 180 ms translation delay. Full pages offer
+and Slide. The default is Slide with a 180 ms translation delay. If the next line has no translation, the last
+one leaves together with its line. Full pages offer
 a pixel arrow, distance dimming and pixel-step scrolling. **View transition** defaults to
 620 ms. Set it to zero to disable layout animation. You can reverse a move without interrupting
 playback. The player reads the system reduced-motion preference at startup.
@@ -1410,6 +1425,18 @@ with a 1,312-sample OAMD offset. For these the player relaxes the object binding
 correspondence between reconstructed PCM rows and OAMD dynamic objects is not yet validated by OpenJOC. If
 object positions and sound disagree, check this row first.
 
+When **I0 compatibility playback** reads `OpenJOC does not admit object binding for this carrier profile`,
+the binding classifier rejected the first access unit's carrier profile. Only this fallback adds six diagnostic
+rows. If the carrier passes that check but the reconstructed PCM rows cannot be bound to OAMD objects,
+**I0 compatibility playback** gives the reason on its own.
+
+**Binding refused because** names the rule that failed. **OAMD elements** lists the elements and any
+`alternate_data_id` they carry. An opaque `warp=3` trim element must omit that field. Even an explicit zero
+fails the check. **OAMD objects** gives the bed or ISF and dynamic object counts. **OAMD strict parse** shows
+the result under strict ETSI syntax. **OAMD sample offset** gives the offset in samples and **JOC carrier
+deviations** lists the carrier fields that differ from ETSI requirements. These six rows describe the metadata
+and contain no audio. Copy them into a problem report. The file itself is usually unnecessary.
+
 **Seeking**: an MP4 can be dragged as soon as it opens; a raw stream needs its access units counted first,
 and the timeline unlocks when the duration appears. Channel and I0 modes restore filter history from the
 access unit before the target and land almost at once. JOC object mode can also start near the target when
@@ -1419,11 +1446,11 @@ longer. A decode failure mid-track reports the access unit and time.
 
 ## Exporting the object view
 
-On Apple silicon Macs and Windows x64, open a track or the built-in demo and click **Export Video…** in the
+On Apple silicon Macs and Windows x64, open a track or the built-in demo and click **Export** in the
 scene toolbar to open the export window. Export runs offline with its own decoder, so it does not disturb
 playback and needs no audio device.
 
-**Keep the export window open until the export finishes.** Closing the window or clicking **Export Video…**
+**Keep the export window open until the export finishes.** Closing the window or clicking **Export**
 again in the scene toolbar cancels the running export.
 
 The preview header shows the title, output format and available HDR headroom. Below the picture are transport controls, the trim rail and the range readouts. Narrow windows place the camera graph and some trim controls on a separate row.
@@ -1512,7 +1539,10 @@ Under **Output → Audio track**, choose the audio to include in the MP4 or MOV.
 
 In **Dual**, choose **Track 1** or **Track 2** on either the **Binaural** or **Original** row.
 The other track switches places automatically. Only audio tracks count toward these numbers.
-**Default** marks which track should play initially. Binaural starts as the first and default track.
+**Alternate audio group** is on by default (Alternate Group 1): only the **Default** track is
+marked enabled and the other is marked disabled so local players do not play both tracks at once.
+Turning **Alternate audio group** off leaves both audio tracks enabled and ungrouped for ingest
+pipelines that skip disabled tracks. Binaural starts as the first and default track.
 For the original first and binaural playback by default, set **Original** to **Track 1** and keep
 **Default → Binaural**. Playback depends on the player's codec support and handling of track selection and defaults.
 

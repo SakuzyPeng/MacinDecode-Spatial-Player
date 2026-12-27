@@ -417,7 +417,7 @@ impl PlayerApp {
             });
             if response.clicked() {
                 self.shell.pages.artists.choose(artist, None);
-                self.shell.push(Page::Artist(artist.name.clone()));
+                self.shell.ask_into(Page::Artist(artist.name.clone()));
             }
         }
         text(
@@ -443,9 +443,9 @@ impl PlayerApp {
             if card.clicked() {
                 if let Some(owner) = album.artist.named().and_then(|name| catalog.artist(name)) {
                     self.shell.pages.artists.choose(owner, Some(album));
-                    self.shell.push(Page::Artist(owner.name.clone()));
+                    self.shell.ask_into(Page::Artist(owner.name.clone()));
                 } else {
-                    self.shell.push(Page::Album(album.key.clone()));
+                    self.shell.ask_into(Page::Album(album.key.clone()));
                 }
             }
         }

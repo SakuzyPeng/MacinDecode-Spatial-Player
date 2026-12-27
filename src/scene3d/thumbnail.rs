@@ -25,6 +25,18 @@ pub fn camera() -> Camera {
     camera
 }
 
+/// How much more of the height this takes in than the stage's usual view.
+#[must_use]
+pub fn reach() -> f32 {
+    camera().ortho_height() / Camera::default().ortho_height()
+}
+
+/// The same view with another reach, for the picture that grows into the stage.
+#[must_use]
+pub fn camera_reaching(reach: f32) -> Camera {
+    Camera::default().reaching(reach)
+}
+
 /// Scroll units of zoom-out from the default view; see [`camera`].
 const THUMBNAIL_ZOOM_OUT: f32 = 220.0;
 

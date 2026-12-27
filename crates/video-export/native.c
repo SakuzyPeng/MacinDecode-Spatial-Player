@@ -19,7 +19,8 @@
 #endif
 
 typedef struct {
-  int width, height, fps, prores, hdr, dv_level, audio_rate, audio_codec;
+  int width, height, fps, prores, hdr, dv_level, audio_rate, audio_codec,
+      faststart;
   int64_t bitrate;
 } Options;
 
@@ -261,7 +262,11 @@ static int write_header(Writer *w) {
                           rate / av_gcd(rate, w->opt.fps) * w->opt.fps, 0);
   if (rc < 0)
     return rc;
-  rc = avformat_write_header(w->file, NULL);
+  AVDictionary *mux_opts = NULL;
+  if (!w->opt.prores && w->opt.faststart)
+    av_dict_set(&mux_opts, "movflags", "+faststart", 0);
+  rc = avformat_write_header(w->file, &mux_opts);
+  av_dict_free(&mux_opts);
   if (rc < 0)
     return rc;
   w->header = 1;
@@ -347,6 +352,34 @@ API int writer_open(const Options *o, const char *path, const char *encoder,
   if ((rc = avio_open(&w->file->pb, path, AVIO_FLAG_WRITE)) < 0)
     return rc;
   return encoder[0] ? write_header(w) : 0;
+}
+
+API int writer_open_audio(const Options *o, const char *path, Writer **result) {
+  Writer *w = *result = av_mallocz(sizeof(*w));
+  if (!w)
+    return AVERROR(ENOMEM);
+  w->opt = *o;
+  if (!o->audio_codec || o->audio_rate <= 0)
+    return AVERROR(EINVAL);
+  int rc = avformat_alloc_output_context2(&w->file, NULL,
+                                          o->prores ? "mov" : "mp4", path);
+  if (rc < 0)
+    return rc;
+  if ((rc = open_audio(w)) < 0)
+    return rc;
+  if ((rc = avio_open(&w->file->pb, path, AVIO_FLAG_WRITE)) < 0)
+    return rc;
+  int rate = o->audio_rate;
+  int fps = o->fps > 0 ? o->fps : 60;
+  rc = av_opt_set_int(w->file->priv_data, "movie_timescale",
+                      rate / av_gcd(rate, fps) * fps, 0);
+  if (rc < 0)
+    return rc;
+  rc = avformat_write_header(w->file, NULL);
+  if (rc < 0)
+    return rc;
+  w->header = 1;
+  return 0;
 }
 
 API int writer_metadata(Writer *w, int64_t pts, const uint8_t *data,

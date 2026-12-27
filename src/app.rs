@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +38,7 @@ pub(crate) mod listener_view;
 mod lyric_ui;
 pub(crate) mod meter_paint;
 mod mount;
+mod passage;
 mod room_settings;
 pub(crate) use room_settings::RoomMatrixUiState;
 mod diagnostics;
@@ -79,6 +80,7 @@ pub struct PlayerApp {
     #[cfg(spatial_output)]
     system_media: Option<system_media::SystemMedia>,
     lyrics: lyric_ui::PlayerLyrics,
+    system_reduced_motion: Arc<OnceLock<bool>>,
     #[cfg(posebridge_input)]
     bridge_ui: crate::posebridge::ui::Panel,
     #[cfg(video_export)]
@@ -93,6 +95,7 @@ pub struct PlayerApp {
     cursor: Option<PlaybackCursor>,
     playlist_ui: playlist_ui::State,
     shell: shell::Shell,
+    passage: passage::Passage,
     covers: crate::cover_textures::CoverTextures,
     board: mount::Board,
     file_picker: Option<library_integration::FilePick>,
@@ -886,12 +889,26 @@ impl PlayerApp {
             .wgpu_render_state
             .as_ref()
             .is_some_and(scene3d::gpu::SceneRenderer::install);
-        Self::from_storage(
+        let player = Self::from_storage(
             &creation_context.egui_ctx,
             creation_context.storage,
             scene_renderer_ready,
             directory,
-        )
+        );
+        // Only a native player inherits the desktop's preference. Headless
+        // windows can exercise either setting independently in the same process.
+        let preference = Arc::clone(&player.system_reduced_motion);
+        let _ = std::thread::Builder::new()
+            .name("motion-preference".into())
+            .spawn(move || {
+                let _ = preference.set(crate::lyrics::motion::system_reduced());
+            });
+        player
+    }
+
+    fn reduced_motion(&self, ctx: &egui::Context) -> bool {
+        ctx.global_style().animation_time <= 0.
+            || self.system_reduced_motion.get().copied().unwrap_or(false)
     }
 
     #[allow(
@@ -966,6 +983,7 @@ impl PlayerApp {
             cursor: None,
             playlist_ui: playlist_ui::State::default(),
             shell: shell::Shell::default(),
+            passage: passage::Passage::default(),
             covers,
             board: mount::Board::default(),
             file_picker: None,
@@ -994,6 +1012,7 @@ impl PlayerApp {
             notice_since: None,
             timeline_preview: 0.0,
             lyrics: lyric_ui::PlayerLyrics::default(),
+            system_reduced_motion: Arc::default(),
             timeline_dragging: false,
             playback_restore_pending: false,
             playback_intent: false,
@@ -2871,7 +2890,13 @@ impl PlayerApp {
                         .layout(Layout::top_down(Align::Min)),
                 );
                 self.draw_stage(&mut stage, &decoder, mirror_frame, target_room);
+                let handle = passage::here(&context);
                 self.stage_column_handle(ui, area, collapsed);
+                let parts = &mut self.passage.parts;
+                parts.handle = handle..passage::here(&context);
+                if let Some(surface) = &mut parts.surface {
+                    surface.notes.end = handle;
+                }
             });
         if let Some(command) = head_command {
             self.apply_head_command(command, &context);
@@ -2968,12 +2993,12 @@ impl PlayerApp {
                     0.0
                 };
             #[cfg(video_export)]
-            let export = scene_button_space(ui, &tr::scene_export_short());
+            let export = scene_button_space(ui, &tr::scene_export());
             #[cfg(not(video_export))]
             let export = 0.0;
-            let panel = scene_button_space(ui, &tr::scene_panel());
+            let lyrics = tr::lyrics_title();
+            let panel = scene_button_space(ui, &lyrics);
             let actions = right + export + panel + gap;
-            let lyric_width = scene_button_space(ui, &self.lyric_menu_name());
             let centre = ui.max_rect().center().x;
             let left = centre - ui.next_widget_position().x;
             let free = ui.max_rect().right() - centre;
@@ -2981,15 +3006,9 @@ impl PlayerApp {
             // keep the views and offer the rest in the View menu.
             let groups = [true, false].map(|full| (Self::camera_tools_width(ui, full), full));
             let place = |left: f32| {
-                groups.into_iter().find_map(|(tools, full)| {
+                groups.into_iter().find(|(tools, _)| {
                     let wing = tools / 2. + gap;
-                    if left >= wing && free >= wing + actions + lyric_width {
-                        Some((tools, full, false))
-                    } else if left >= wing + lyric_width && free >= wing + actions {
-                        Some((tools, full, true))
-                    } else {
-                        None
-                    }
+                    left >= wing && free >= wing + actions
                 })
             };
             let camera_fits = camera_available && width >= 580.;
@@ -3015,23 +3034,16 @@ impl PlayerApp {
             overflow |= counters.0 != silent;
             let left = centre - ui.next_widget_position().x;
             let camera = camera_fits.then(|| place(left)).flatten();
-            let lyric_left = camera.is_some_and(|(_, _, before)| before);
-            if lyric_left {
-                self.lyric_menu(ui);
-            }
-            if let Some((tools, full, _)) = camera {
+            if let Some((tools, full)) = camera {
                 ui.add_space((centre - tools / 2. - ui.next_widget_position().x).max(0.));
                 self.draw_camera_tools(ui, full);
             }
-            if !lyric_left {
-                self.lyric_menu(ui);
-            }
             let inline_panel = ui.available_width() >= right + export + panel;
-            let inline_camera = camera.is_some_and(|(_, full, _)| full);
+            let inline_camera = camera.is_some_and(|(_, full)| full);
             if inline_panel
                 && ui
-                    .add(egui::Button::new(tr::scene_panel()).selected(self.lyrics.open))
-                    .on_hover_text(tr::scene_panel_hint())
+                    .add(egui::Button::new(&lyrics).selected(self.lyrics.open))
+                    .on_hover_text(tr::lyrics_title_hint())
                     .clicked()
             {
                 self.lyrics.open = !self.lyrics.open;
@@ -3051,18 +3063,12 @@ impl PlayerApp {
             #[cfg(video_export)]
             {
                 let open = self.export_window.is_some();
-                let label = if ui.available_width()
-                    >= right + scene_button_space(ui, &tr::scene_export())
-                {
-                    tr::scene_export()
-                } else {
-                    tr::scene_export_short()
-                };
                 if ui
                     .add_enabled(
                         open || self.decoder.snapshot().metrics().is_some(),
-                        egui::Button::new(label).selected(open),
+                        egui::Button::new(tr::scene_export()).selected(open),
                     )
+                    .on_hover_text(tr::export_video())
                     .clicked()
                 {
                     self.toggle_export();
@@ -3082,9 +3088,7 @@ impl PlayerApp {
                     }
                     let recenter = recenter && !inline_recenter;
                     let camera = camera_available && !inline_camera;
-                    if !inline_panel
-                        && menu::choice(ui, &tr::scene_panel(), self.lyrics.open).clicked()
-                    {
+                    if !inline_panel && menu::choice(ui, &lyrics, self.lyrics.open).clicked() {
                         self.lyrics.open = !self.lyrics.open;
                         ui.close();
                     }
@@ -3115,7 +3119,7 @@ impl PlayerApp {
                     }
                     if menu::item(ui, &tr::stage_visual_settings()).clicked() {
                         self.select_settings_section(settings_window::SettingsSection::Visual);
-                        self.shell.open(shell::Page::Settings);
+                        self.shell.ask(shell::Page::Settings);
                         ui.close();
                     }
                     if warning {
@@ -3181,6 +3185,7 @@ impl PlayerApp {
         let page = lyrics.as_ref().is_some_and(|f| f.pose.page >= 1.);
         let mut surround = outer;
         surround.max.y = rect.bottom() + inset;
+        let ground = passage::here(ui.ctx());
         ui.painter().rect(
             surround,
             0.,
@@ -3315,6 +3320,7 @@ impl PlayerApp {
         if !page && self.camera.is_listener() && camera_response.double_clicked() && !on_display {
             self.reset_listener_view(ui.ctx());
         }
+        let picture = passage::here(ui.ctx());
         if self.scene_renderer_ready && rect.width() > 0.0 && rect.height() > 0.0 {
             if page {
                 self.scene_mesh.clear();
@@ -3362,6 +3368,15 @@ impl PlayerApp {
                 ui.painter().add(callback.into_shape(canvas));
             }
         }
+        let notes = passage::here(ui.ctx());
+        self.passage.parts.surface = Some(passage::Surface {
+            outer,
+            framed: surround,
+            view: rect,
+            ground: ground..picture,
+            picture: picture..notes,
+            notes: notes..notes,
+        });
 
         self.lyric_return_button(ui, listener_view::beside_plan(canvas, rect, &self.camera));
         self.lyrics.draw_notice(ui, canvas);
@@ -3429,20 +3444,20 @@ impl PlayerApp {
     }
 
     /// The playback bar's live thumbnail: the scene the stage would show, at a
-    /// fixed view, from the frame this pass read. `false` when there is
-    /// nothing live to draw and the cover should stand in.
-    pub(super) fn draw_stage_thumbnail(
+    /// fixed view, from the frame this pass read. `None` when there is nothing
+    /// live to draw and the cover should stand in. `passing` is for the picture
+    /// that grows into the stage: its view, and how much of what is under it it
+    /// covers.
+    pub(super) fn stage_thumbnail(
         &mut self,
-        painter: &egui::Painter,
         rect: egui::Rect,
         mirror_frame: Option<&crate::scene_view::SceneViewFrame>,
-    ) -> bool {
-        let Some(frame) = mirror_frame else {
-            return false;
-        };
+        passing: Option<(scene3d::camera::Camera, f32)>,
+    ) -> Option<egui::Shape> {
+        let frame = mirror_frame?;
         let lfe_count = frame.lfes().count();
         if !self.scene_renderer_ready || (frame.objects().is_empty() && lfe_count == 0) {
-            return false;
+            return None;
         }
         let pose = self.output.head_snapshot().pose;
         let frame = (*frame).in_world_space(pose);
@@ -3454,19 +3469,22 @@ impl PlayerApp {
         for (slot, object) in objects.iter_mut().enumerate().take(count) {
             *object = self.scene_object(&frame, slot, levels, false);
         }
-        let camera = scene3d::thumbnail::camera();
+        let camera = passing.map_or_else(scene3d::thumbnail::camera, |(view, _)| view);
         scene3d::scene::build(
             &mut self.thumbnail_mesh,
             &camera,
             rect.size(),
             scene3d::thumbnail::input(&objects[..count], lfe_levels, pose),
         );
-        let callback = scene3d::gpu::SceneCallback::new(
+        let mut callback = scene3d::gpu::SceneCallback::new(
             &self.thumbnail_mesh,
             camera.view_projection(rect.width() / rect.height()),
-        );
-        painter.add(callback.for_thumbnail().into_shape(rect));
-        true
+        )
+        .for_thumbnail();
+        if let Some((_, amount)) = passing {
+            callback = callback.dissolving(amount, theme::STAGE);
+        }
+        Some(callback.into_shape(rect))
     }
 
     /// Live camera state, bottom-left of the stage.
@@ -3728,7 +3746,7 @@ impl PlayerApp {
         if inside && self.camera.is_listener() {
             // Like any preset, one more press goes back to where it starts.
             self.reset_listener_view(context);
-        } else if inside != self.camera.is_listener() && lyric_ui::reduced(context) {
+        } else if inside != self.camera.is_listener() && self.reduced_motion(context) {
             // The eye flies in and out. Not for someone who asked for less.
             self.camera.advance(1.0);
         }
@@ -4040,17 +4058,7 @@ impl eframe::App for PlayerApp {
         // reads the focus this key was typed against.
         self.read_keys(&context);
         let mirror_frame = self.read_stage();
-        if self.shell.page == shell::Page::Stage {
-            self.draw_stage_column(root, mirror_frame.as_ref());
-            self.draw_meter_bank(root, mirror_frame.as_ref());
-            self.draw_scene(root, mirror_frame.as_ref());
-            self.file_dialog(&context);
-        } else {
-            self.draw_rail(root);
-            self.draw_playback_bar(root, mirror_frame.as_ref());
-            self.draw_queue(root);
-            self.draw_page(root);
-        }
+        self.draw_pages(root, mirror_frame.as_ref());
         self.cover_dialog(&context);
         self.draw_bitstream_details_window(&context);
         #[cfg(video_export)]

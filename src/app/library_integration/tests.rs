@@ -11,6 +11,7 @@ mod head_hold;
 mod library_scan;
 mod listener_view;
 mod page_keys;
+mod passages;
 mod queue;
 mod screens;
 #[cfg(macinrender_output)]
@@ -34,10 +35,12 @@ fn open(path: &Path) -> (PlayerApp, egui::Context) {
 }
 
 /// Draw the window as `ui` does for the current page; the scene only when a
-/// renderer exists.
+/// renderer exists. Every turn of a page is a cut here.
 fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
+    app.passage.parts = crate::app::passage::Parts::default();
     if app.shell.page == shell::Page::Stage {
         app.draw_stage_column(ui, None);
+        app.draw_meter_bank(ui, None);
         if app.scene_renderer_ready {
             app.draw_scene(ui, None);
         }
@@ -48,6 +51,7 @@ fn draw_window(app: &mut PlayerApp, ui: &mut egui::Ui) {
         app.draw_queue(ui);
         app.draw_page(ui);
     }
+    app.shell.turn();
 }
 fn until(app: &mut PlayerApp, context: &egui::Context, predicate: impl Fn(&PlayerApp) -> bool) {
     until_with_timeout(app, context, Duration::from_secs(20), predicate);
@@ -223,8 +227,13 @@ fn viewport_frame(
 }
 
 /// A button by its accessible name, for buttons drawn as icons.
-#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
 fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    named_area(output, label).center()
+}
+
+/// The area in which it answers.
+#[allow(clippy::cast_possible_truncation, reason = "screen coordinates")]
+fn named_area(output: &egui::FullOutput, label: &str) -> egui::Rect {
     let bounds = output
         .platform_output
         .accesskit_update
@@ -238,10 +247,8 @@ fn named(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         .1
         .bounds()
         .unwrap();
-    egui::pos2(
-        bounds.x0.midpoint(bounds.x1) as f32,
-        bounds.y0.midpoint(bounds.y1) as f32,
-    )
+    let corner = |x: f64, y: f64| egui::pos2(x as f32, y as f32);
+    egui::Rect::from_min_max(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1))
 }
 
 fn click_widget(
@@ -4698,12 +4705,11 @@ fn cover_only_tracks_keep_the_sidebar_art_in_every_stage_placement() {
         let frame = app.playback_lyrics(&ctx, 1.6);
         assert_eq!(frame.is_some(), expected);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            app.lyric_menu(ui);
             app.draw_stage_column(ui, None);
+            app.draw_scene(ui, None);
         });
         output.textures_delta.clear();
-        let labels = painted_text(&output);
-        assert_eq!(labels.iter().any(|(s, ..)| s == "Album"), expected);
+        assert!(visible_label(&output, &tr::lyrics_title()).bottom() < shell::TOP_BAND);
         // The sidebar remains a separate zoom target even with a wall cover.
         let docked = output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Mesh(mesh)
@@ -4731,12 +4737,12 @@ fn lyric_header_keeps_controls_in_one_row_with_no_metrics_below() {
         app.output.install_settings(settings);
     }
     let frame = crate::scene_view::SceneViewFrame::default();
-    for (mode, menu) in [
-        (Mode::Off, "Off"),
-        (Mode::Subtitles, "Subtitles"),
-        (Mode::Page, "Lyrics"),
-        (Mode::Screen, "Screen"),
-        (Mode::Wall, "Lyrics Wall"),
+    for mode in [
+        Mode::Off,
+        Mode::Subtitles,
+        Mode::Page,
+        Mode::Screen,
+        Mode::Wall,
     ] {
         app.preferences.lyrics.style.mode = mode;
         for w in [
@@ -4766,8 +4772,14 @@ fn lyric_header_keeps_controls_in_one_row_with_no_metrics_below() {
                 assert!(find(title).is_none(), "{mode:?} {w}: {title}");
             }
             let seat = find("Sit down").unwrap();
-            for name in [menu, "..."] {
-                assert!(find(name).is_some(), "{w}: {name} {labels:?}");
+            assert_eq!(
+                labels.iter().filter(|(s, ..)| s == "Lyrics").count(),
+                1,
+                "{mode:?} {w}: {labels:?}"
+            );
+            assert!(find("...").is_some(), "{w}: {labels:?}");
+            for removed in ["Panel", "Subtitles", "Screen", "Lyrics Wall", "Off"] {
+                assert!(find(removed).is_none(), "{mode:?} {w}: {removed}");
             }
             // The views outlast the counters, which are spelled out, then one
             // word each, then without the silent one, then only in the menu.
@@ -4805,17 +4817,64 @@ fn lyric_header_keeps_controls_in_one_row_with_no_metrics_below() {
 }
 
 #[test]
-fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
+fn stage_toolbar_uses_short_labels_and_opens_the_meter_bank_in_both_languages() {
+    use crate::i18n::{Language, with_language};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (mut app, ctx) = load_display_track(directory.path(), true);
+    app.scene_renderer_ready = true;
+    app.room_view_enabled = false;
+    let mut time = 0.;
+    for (language, lyrics, meters, bank) in [
+        (Language::SimplifiedChinese, "歌词", "电平", "电平表"),
+        (Language::English, "Lyrics", "Meters", "Meter bank"),
+    ] {
+        with_language(language, || {
+            app.meter_bank_open = false;
+            let output = ui_frame(&mut app, &ctx, time, vec![]);
+            let button = |label| {
+                let text = visible_label(&output, label);
+                assert!(text.bottom() < shell::TOP_BAND);
+                crate::ui_kit::tests::painted_frame_at(&output, text.center())
+            };
+            let lyrics = button(lyrics);
+            let meters = button(meters);
+            assert!(lyrics.right() < meters.left());
+            #[cfg(video_export)]
+            {
+                let export = button(match language {
+                    Language::SimplifiedChinese => "导出",
+                    Language::English => "Export",
+                });
+                assert!(meters.right() < export.left() && export.right() < button("...").left());
+                if language == Language::SimplifiedChinese {
+                    assert_eq!(tr::export_meter_position(), "电平表位置");
+                }
+            }
+            click_widget(&mut app, &ctx, meters.center(), time + 0.1);
+            assert!(app.meter_bank_open && !app.lyrics.open);
+            let opened = ui_frame(&mut app, &ctx, time + 0.2, vec![]);
+            assert!(visible_label(&opened, bank).left() > 1180. - crate::app::STAGE_BANK_WIDTH);
+        });
+        time += 1.;
+    }
+}
+
+#[test]
+fn lyrics_button_opens_and_closes_the_full_inspector_without_switching_tracks() {
     use crate::lyrics::Mode;
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ctx) = load_display_track(dir.path(), true);
     app.scene_renderer_ready = true;
+    let track = app.cursor.as_ref().unwrap().entry.id;
     let pos = |app: &mut PlayerApp, time, label: &str| {
         let frame = ui_frame(app, &ctx, time, vec![]);
         let labels = painted_text(&frame);
+        // The toolbar button sits to the left of the matching panel title.
         labels
             .iter()
-            .find(|(s, r, clip)| s == label && clip.contains(r.center()))
+            .filter(|(s, r, clip)| s == label && clip.contains(r.center()))
+            .min_by(|a, b| a.1.left().total_cmp(&b.1.left()))
             .unwrap_or_else(|| panic!("missing {label} in {labels:?}"))
             .1
             .center()
@@ -4824,33 +4883,25 @@ fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
         let p = pos(app, time, label);
         click_widget(app, &ctx, p, time + 0.05);
     };
-    click(&mut app, 0., "Subtitles");
-    // Every row ends at one line, and the value has the frame of an editor.
-    let quick = ui_frame(&mut app, &ctx, 0.15, vec![]);
-    let at = |label: &str| visible_label(&quick, label).center();
-    let frame = |point| crate::ui_kit::tests::painted_frame_at(&quick, point);
-    let end = frame(at("Full panel →")).right();
-    let mut zeros: Vec<_> = painted_text(&quick)
-        .into_iter()
-        .filter(|(text, r, _)| text == "0" && (r.center().y - at("+100").y).abs() < 1.)
-        .map(|(_, r, _)| frame(r.center()))
-        .collect();
-    zeros.sort_by(|a, b| a.left().total_cmp(&b.left()));
-    let [value, last] = zeros[..] else {
-        panic!("{zeros:?}");
-    };
-    assert!((last.right() - end).abs() < 0.01, "{last:?} {end}");
-    assert!((value.height() - 28.).abs() < 0.01, "{value:?}");
-    for name in [tr::lyrics_album_cover(), tr::lyrics_cover_on_wall()] {
-        let switch = frame(egui::pos2(end - 20., at(&name).y));
-        assert!((switch.right() - end).abs() < 0.01, "{name} {switch:?}");
-        assert!((switch.width() - 40.).abs() < 0.01, "{name} {switch:?}");
+    click(&mut app, 0., "Lyrics");
+    assert!(app.lyrics.open);
+    assert!(!egui::Popup::is_any_open(&ctx));
+    let panel = ui_frame(&mut app, &ctx, 0.15, vec![]);
+    for label in [
+        "Look",
+        "Type",
+        "Source",
+        "Subtitles",
+        "Cover on wall",
+        "Align next",
+    ] {
+        visible_label(&panel, label);
     }
     click(&mut app, 0.2, "+100");
     click(&mut app, 0.4, "+500");
     assert_eq!(app.lyric_offset(), 600);
-    click(&mut app, 0.6, "Full panel →");
-    assert!(app.lyrics.open);
+    click(&mut app, 0.6, "Screen");
+    assert_eq!(app.preferences.lyrics.style.mode, Mode::Screen);
     click(&mut app, 0.8, "Slate niche");
     assert_eq!(app.preferences.lyrics.style.mode, Mode::Wall);
     assert!(app.preferences.lyrics.style.embedded());
@@ -4867,8 +4918,9 @@ fn lyric_inspector_shares_quick_controls_and_preserves_the_playing_track() {
         crate::lyrics::Style::default()
     );
     assert_eq!(app.lyric_offset(), 0);
-    click(&mut app, 1.4, "Panel");
+    click(&mut app, 1.4, "Lyrics");
     assert!(!app.lyrics.open);
+    assert_eq!(app.cursor.as_ref().unwrap().entry.id, track);
 }
 
 #[test]
@@ -4882,10 +4934,43 @@ fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
     let empty = frame(&mut app, 0.1);
     let y = 760. - shell::BOTTOM_BAND;
     assert!(visible_label(&empty, &tr::lyrics_link()).top() > y);
+    // Without lyrics a sentence stands over the actions, in line with the
+    // texts above it. Nothing in either tab is boxed inside its row.
+    let boxed = |frame: &egui::FullOutput, row: egui::Rect| {
+        frame.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Rect(r) => r.stroke.width > 0. && r.rect.intersects(row),
+            _ => false,
+        })
+    };
+    let hint = visible_label(&empty, &tr::lyrics_none_hint());
+    let section = visible_label(&empty, &tr::lyrics_quick_presets().to_uppercase());
+    assert!((hint.left() - section.left()).abs() < 1.5);
+    assert!(hint.top() > y + 10. && hint.bottom() < y + 37. && !boxed(&empty, hint));
+    // The stage's own column has texts of the same names.
+    let in_panel = |frame: &egui::FullOutput, label: &str| {
+        let mut texts = painted_text(frame).into_iter();
+        let text = texts.find(|(said, place, _)| said == label && place.left() > 812.);
+        text.unwrap_or_else(|| panic!("no {label} in the panel")).1
+    };
+    let in_line = |frame: &egui::FullOutput, status: &str, origin: &str| {
+        let song = in_panel(frame, "header");
+        for (value, name) in [
+            (status, tr::lyrics_source_kind()),
+            ("header", tr::lyrics_source_title()),
+            (origin, tr::lyrics_source_file()),
+        ] {
+            let [value, name] = [value, &name].map(|text| in_panel(frame, text));
+            assert!((value.left() - song.left()).abs() < 1.5);
+            assert!((value.center().y - name.center().y).abs() < 1.1);
+            assert!((value.height() - name.height()).abs() < 4. && !boxed(frame, value));
+        }
+    };
     let src = visible_label(&empty, &tr::lyrics_tab_source()).center();
     click_widget(&mut app, &ctx, src, 0.25);
     let sources = frame(&mut app, 0.4);
     assert!(visible_label(&sources, &tr::lyrics_reveal()).bottom() < y);
+    let track = tr::lyrics_origin_track("header.ac4");
+    in_line(&sources, &tr::lyrics_album_only(), &track);
     let path = dir.path().join("header.lrc");
     for (i, content) in [
         (1, "First line\nSecond line"),
@@ -4896,11 +4981,12 @@ fn lyrics_dock_stays_on_the_bottom_band_across_tabs_and_source_types() {
         app.sync_lyrics(&ctx);
         until(&mut app, &ctx, |app| !app.lyrics.load.pending());
         let loaded = frame(&mut app, f64::from(i));
-        let target = if i == 1 {
-            tr::lyrics_next_line()
+        let (status, target) = if i == 1 {
+            (tr::lyrics_plain_text(2), tr::lyrics_next_line())
         } else {
-            "+500".to_owned()
+            (tr::lyrics_line_timing(2), "+500".to_owned())
         };
+        in_line(&loaded, &status, &tr::lyrics_origin_file("header.lrc"));
         let button = visible_label(&loaded, &target);
         assert!(button.top() > y + 46.);
         click_widget(&mut app, &ctx, button.center(), f64::from(i) + 0.2);
@@ -4945,9 +5031,13 @@ fn lyric_inspector_keeps_stage_and_controls_separate_at_supported_widths() {
                 .1
         };
         let left = bounds("Look").center().x - 137.5;
-        for name in ["Panel", "..."] {
-            assert!(bounds(name).right() < left, "{name} at {w}");
-        }
+        assert!(bounds("...").right() < left, "options at {w}");
+        assert!(
+            labels.iter().any(|(name, r, clip)| name == "Lyrics"
+                && r.right() < left
+                && clip.contains_rect(*r)),
+            "lyrics button at {w}"
+        );
         // The view tools sit in the toolbar where they fit and in the "..."
         // menu where they do not; never over the scene or the inspector.
         for name in ["ISO", "RESET"] {
@@ -5189,7 +5279,11 @@ fn lyric_inspector_motion_is_reachable_in_the_smallest_window() {
         modifiers: egui::Modifiers::NONE,
     };
     let initial = render(&mut app, vec![], 0.);
-    position(&initial, "Panel");
+    assert!(
+        initial
+            .iter()
+            .any(|(s, r, _)| s == "Lyrics" && r.right() < 920. - 368.)
+    );
     position(&initial, "Subtitles");
     assert!(
         !initial
@@ -5366,19 +5460,20 @@ fn scene_export_and_recenter_buttons_fit_beside_the_lyrics_wall_and_meter_bank()
                 );
                 output.textures_delta.clear();
                 let labels = painted_text(&output);
-                let button = |names: &[String]| {
+                let button = |name: &str| {
                     let (_, rect, clip) = labels
                         .iter()
-                        .find(|(s, ..)| names.contains(s))
-                        .unwrap_or_else(|| panic!("{language:?}, {width}: missing {names:?}"));
+                        .find(|(s, ..)| s == name)
+                        .unwrap_or_else(|| panic!("{language:?}, {width}: missing {name}"));
                     let bounds = crate::ui_kit::tests::painted_frame_at(&output, rect.center());
-                    assert!(clip.contains_rect(bounds), "{width}: {names:?} clipped");
+                    assert!(clip.contains_rect(bounds), "{width}: {name} clipped");
                     bounds
                 };
-                let export = button(&[tr::scene_export_short(), tr::scene_export()]);
-                let recenter = button(&[tr::scene_recenter()]);
+                let lyrics = button(&tr::lyrics_title());
+                let export = button(&tr::scene_export());
+                let recenter = button(&tr::scene_recenter());
                 assert!(
-                    export.right() <= recenter.left(),
+                    lyrics.right() <= export.left() && export.right() <= recenter.left(),
                     "{language:?}, {width}: {export:?} {recenter:?}"
                 );
             }
@@ -5691,32 +5786,25 @@ fn the_playback_bar_thumbnail_is_live_only_with_a_renderer_and_a_frame() {
     );
     let frame = mirror.read(key).expect("a frame for the current key");
     let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(60.0, 60.0));
-    let draw = |app: &mut PlayerApp, frame: Option<&SceneViewFrame>| {
-        let mut live = false;
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            live = app.draw_stage_thumbnail(ui.painter(), rect, frame);
-        });
-        output.textures_delta.clear();
-        let callbacks = output
-            .shapes
-            .iter()
-            .filter(|s| matches!(&s.shape, egui::Shape::Callback(c) if c.rect == rect))
-            .count();
-        (live, callbacks)
+    let live = |app: &mut PlayerApp, frame: Option<&SceneViewFrame>| {
+        let shape = app.stage_thumbnail(rect, frame, None);
+        assert!(
+            shape.is_none() || matches!(&shape, Some(egui::Shape::Callback(c)) if c.rect == rect)
+        );
+        shape.is_some()
     };
-    assert_eq!(draw(&mut app, Some(&frame)), (false, 0), "no renderer");
+    assert!(!live(&mut app, Some(&frame)), "no renderer");
     app.scene_renderer_ready = true;
-    assert_eq!(draw(&mut app, None), (false, 0), "no frame");
-    assert_eq!(
-        draw(&mut app, Some(&SceneViewFrame::default())),
-        (false, 0),
+    assert!(!live(&mut app, None), "no frame");
+    assert!(
+        !live(&mut app, Some(&SceneViewFrame::default())),
         "empty frame"
     );
-    assert_eq!(draw(&mut app, Some(&frame)), (true, 1));
+    assert!(live(&mut app, Some(&frame)));
     mirror.write_with_lfe(key, [], Some(measured_lfe(0.5, 480)), 480, 48_000);
     let lfe_only = mirror.read(key).unwrap();
     assert!(lfe_only.objects().is_empty());
-    assert_eq!(draw(&mut app, Some(&lfe_only)), (true, 1), "LFE only");
+    assert!(live(&mut app, Some(&lfe_only)), "LFE only");
 }
 
 #[test]

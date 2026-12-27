@@ -2,6 +2,7 @@
 mod channels;
 mod input;
 mod objects;
+mod refusal;
 mod seek;
 pub(super) mod stream;
 
@@ -38,13 +39,21 @@ pub(super) struct Info {
     pub(super) rate: u32,
     encoded: String,
     output: String,
-    fallback: Option<String>,
+    fallback: Option<Fallback>,
     /// Set when the player rather than the upstream classifier admitted the binding.
     relaxed: Option<&'static str>,
     /// Samples of input read past the presentation end; the QMF output lags
     /// its causal input by this much in object mode and not at all otherwise.
     pub(super) lookahead: usize,
 }
+/// Why the whole track plays I0 instead of its JOC objects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Fallback {
+    reason: String,
+    /// What the carrier looked like, when binding itself was refused.
+    evidence: Vec<refusal::Row>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
     Objects,
@@ -81,8 +90,14 @@ pub(crate) fn inspect(
         ("Playback".into(), info.label()),
         ("Sample rate".into(), format!("{} Hz", info.rate)),
     ];
-    if let Some(reason) = &info.fallback {
-        fields.push(("I0 compatibility playback".into(), reason.clone()));
+    if let Some(fallback) = &info.fallback {
+        fields.push(("I0 compatibility playback".into(), fallback.reason.clone()));
+        fields.extend(
+            fallback
+                .evidence
+                .iter()
+                .map(|(name, value)| ((*name).into(), value.clone())),
+        );
     }
     if let Some(note) = info.relaxed {
         fields.push(("Object binding".into(), note.into()));
@@ -225,7 +240,12 @@ impl Engine {
                     &pcm,
                     start,
                     encoded.unwrap_or_else(|e| format!("Unknown ({e})")),
-                    Some(reason.to_string()),
+                    Some(Fallback {
+                        reason: reason.to_string(),
+                        evidence: reason
+                            .downcast::<refusal::Refusal>()
+                            .map_or_else(|_| Vec::new(), |refusal| refusal.0),
+                    }),
                 )
             }
         }
@@ -236,7 +256,7 @@ impl Engine {
         pcm: &DecodedAccessUnitPcm,
         start: i64,
         encoded: String,
-        fallback: Option<String>,
+        fallback: Option<Fallback>,
     ) -> Result<(Self, Info, Vec<DecodedSceneBlock>)> {
         let mode = if fallback.is_some() {
             Mode::Compatibility

@@ -18,6 +18,7 @@ pub(super) struct Options {
     pub dv_level: i32,
     pub audio_rate: i32,
     pub audio_codec: i32,
+    pub faststart: i32,
     pub bitrate: i64,
 }
 
@@ -43,6 +44,7 @@ api! {
     check_encoder(*const c_char)->c_int;
     probe(*const Options,*const c_char)->c_int;
     open(*const Options,*const c_char,*const c_char,*mut Handle)->c_int;
+    open_audio(*const Options,*const c_char,*mut Handle)->c_int;
     free(Handle)->();
     error(c_int,*mut c_char,usize)->();
     metadata(Handle,i64,*const u8,usize)->c_int;

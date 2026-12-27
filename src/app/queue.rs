@@ -490,7 +490,7 @@ impl PlayerApp {
             self.switch_playlist(list);
         }
         self.shell.queue_open = false;
-        self.shell.open(Page::Playlists);
+        self.shell.ask(Page::Playlists);
     }
 }
 

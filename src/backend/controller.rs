@@ -76,6 +76,12 @@ pub struct SpatialOutputController {
     default_device: OutputDeviceSelection,
 }
 impl SpatialOutputController {
+    /// Report a running output where none is, for the pages that show one.
+    #[cfg(test)]
+    pub fn pretend_to_play(&mut self) {
+        self.snapshot.phase = super::OutputPhase::Playing;
+    }
+
     pub fn new() -> Self {
         let head = HeadTracker::new();
         let mut legacy = NativeOutputController::new();

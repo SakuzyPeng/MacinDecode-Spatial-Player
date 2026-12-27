@@ -25,6 +25,7 @@ fn video(path: &Path, audio: Audio, prores: bool, hdr: bool, samples: u64) {
         bitrate: 2_000_000,
         prores,
         hdr,
+        faststart: false,
         audio,
         audio_rate: 48_000,
         software: false,
@@ -58,6 +59,7 @@ fn layout() -> Layout {
         dual: true,
         original_first: false,
         original_default: false,
+        alternate_group: true,
     }
 }
 
@@ -192,32 +194,35 @@ fn raw_joc_keeps_its_signal_and_has_independent_order_and_default() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("base.mov");
     video(&base, Audio::Alac, true, false, SAMPLES);
-    for original_first in [true, false] {
-        for original_default in [true, false] {
-            let dest = dir
-                .path()
-                .join(format!("双轨 {original_first} {original_default}.mov"));
-            copy_audio(
-                &base,
-                &dest,
-                JOC,
-                Layout {
-                    original_first,
-                    original_default,
-                    ..layout()
-                },
-                &AtomicBool::new(false),
-            )
-            .unwrap();
-            let data = std::fs::read(dest).unwrap();
-            let find = |needle: &[u8]| {
-                data.windows(needle.len())
-                    .position(|s| s == needle)
-                    .unwrap()
-            };
-            assert_eq!(find(b"Original") < find(b"Binaural"), original_first);
-            let dec3 = find(b"dec3");
-            assert_eq!(&data[dec3 + 10..dec3 + 12], &[1, 16]);
+    for alternate_group in [true, false] {
+        for original_first in [true, false] {
+            for original_default in [true, false] {
+                let dest = dir.path().join(format!(
+                    "双轨 {alternate_group} {original_first} {original_default}.mov"
+                ));
+                copy_audio(
+                    &base,
+                    &dest,
+                    JOC,
+                    Layout {
+                        original_first,
+                        original_default,
+                        alternate_group,
+                        ..layout()
+                    },
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                let data = std::fs::read(dest).unwrap();
+                let find = |needle: &[u8]| {
+                    data.windows(needle.len())
+                        .position(|s| s == needle)
+                        .unwrap()
+                };
+                assert_eq!(find(b"Original") < find(b"Binaural"), original_first);
+                let dec3 = find(b"dec3");
+                assert_eq!(&data[dec3 + 10..dec3 + 12], &[1, 16]);
+            }
         }
     }
     let dest = dir.path().join("cancelled.mov");
@@ -250,7 +255,14 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
         let base = dir.path().join(format!("base.{ext}"));
         video(&base, audio, prores, hdr, SAMPLES);
         let dual = audio != Audio::Silent;
-        for (first, default) in [(true, false), (false, true), (true, true), (false, false)] {
+        for (first, default, alternate_group) in [
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+            (false, false, true),
+            (false, false, false),
+            (true, false, false),
+        ] {
             let dest = dir.path().join(format!("mux.{ext}"));
             copy_audio(
                 &base,
@@ -260,6 +272,7 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
                     dual,
                     original_first: first,
                     original_default: default,
+                    alternate_group,
                     ..layout()
                 },
                 &AtomicBool::new(false),
@@ -272,7 +285,7 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
                 .unwrap();
             assert!(
                 probe.status.success(),
-                "ffprobe {prores} {hdr} {audio:?} {first} {default}: {}",
+                "ffprobe {prores} {hdr} {audio:?} {first} {default} {alternate_group}: {}",
                 String::from_utf8_lossy(&probe.stderr)
             );
             let parsed: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
@@ -295,14 +308,14 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
             assert_eq!(tracks[orig]["tags"]["handler_name"], "Original");
             assert_eq!(
                 tracks[orig]["disposition"]["default"],
-                i32::from(!dual || default)
+                i32::from(!dual || !alternate_group || default)
             );
             assert_eq!(data(&dest, if orig == 1 { "0:a:0" } else { "0:a:1" }), JOC);
             if dual {
                 assert_eq!(tracks[3 - orig]["tags"]["handler_name"], "Binaural");
                 assert_eq!(
                     tracks[3 - orig]["disposition"]["default"],
-                    i32::from(!default)
+                    i32::from(!alternate_group || !default)
                 );
                 assert_eq!(
                     data(&dest, if orig == 1 { "0:a:1" } else { "0:a:0" }),
@@ -312,5 +325,147 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
                 break;
             }
         }
+    }
+}
+
+#[test]
+fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
+    let dir = tempfile::tempdir().unwrap();
+    let video_src = dir.path().join("source.mov");
+    video(&video_src, Audio::Alac, true, false, SAMPLES);
+
+    let bin_file = dir.path().join("new-binaural.mov");
+    let mut aw =
+        macindecode_video_export::AudioWriter::open(&bin_file, true, Audio::Alac, 48_000, 30)
+            .unwrap();
+    let stereo = vec![0.25_f32; 2 * SAMPLES as usize];
+    aw.audio(&stereo).unwrap();
+    aw.finish().unwrap();
+
+    // Dual replacement with ungrouped enabled tracks.
+    let dual_out = dir.path().join("replaced-dual.mov");
+    remux::replace_audio(
+        &video_src,
+        Some(&bin_file),
+        &dual_out,
+        Some((
+            Source::File {
+                format: Format::RawEc3,
+                size: JOC.len() as u64,
+                reader: &mut Cursor::new(JOC),
+            },
+            Layout {
+                alternate_group: false,
+                ..layout()
+            },
+        )),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let bytes = std::fs::read(&dual_out).unwrap();
+    let find = |needle: &[u8]| bytes.windows(needle.len()).position(|s| s == needle);
+    assert!(find(b"Binaural").unwrap() < find(b"Original").unwrap());
+    let dec3 = find(b"dec3").unwrap();
+    assert_eq!(&bytes[dec3 + 10..dec3 + 12], &[1, 16]);
+
+    // Binaural-only replacement strips original track and keeps video.
+    let bin_out = dir.path().join("replaced-bin.mov");
+    remux::replace_audio(&dual_out, Some(&bin_file), &bin_out, None, &AtomicBool::new(false))
+        .unwrap();
+    let bytes = std::fs::read(&bin_out).unwrap();
+    assert!(bytes.windows(8).any(|s| s == b"Binaural"));
+    assert!(!bytes.windows(8).any(|s| s == b"Original"));
+
+    // Video-only strips all audio tracks.
+    let silent_out = dir.path().join("replaced-silent.mov");
+    remux::replace_audio(&dual_out, None, &silent_out, None, &AtomicBool::new(false)).unwrap();
+    let bytes = std::fs::read(&silent_out).unwrap();
+    assert!(!bytes.windows(8).any(|s| s == b"Binaural"));
+    assert!(!bytes.windows(8).any(|s| s == b"Original"));
+}
+
+#[test]
+#[ignore = "requires HEVC Main 10, ffmpeg and ffprobe"]
+fn replace_audio_preserves_dv84_video_rpu_and_lossless_flac() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base-dv84.mp4");
+    video(&base, Audio::Aac, false, true, SAMPLES);
+    let orig_video_bytes = data(&base, "0:v:0");
+
+    // Encode a fresh 24-bit FLAC track with an exact known PCM pattern.
+    let bin_file = dir.path().join("fresh-binaural.mp4");
+    let mut aw =
+        macindecode_video_export::AudioWriter::open(&bin_file, false, Audio::Flac, 48_000, 30)
+            .unwrap();
+    let mut expected_s32 = Vec::with_capacity(SAMPLES as usize * 8);
+    let mut pcm = Vec::with_capacity(SAMPLES as usize * 2);
+    for i in 0..(SAMPLES as usize * 2) {
+        let word = ((i as i32 % 4096) - 2048) * 1024;
+        expected_s32.extend_from_slice(&(word * 256).to_le_bytes());
+        pcm.push(word as f32 / 8_388_608.0);
+    }
+    aw.audio(&pcm).unwrap();
+    aw.finish().unwrap();
+
+    for alternate_group in [true, false] {
+        let out = dir.path().join(format!("dv84-dual-{alternate_group}.mp4"));
+        remux::replace_audio(
+            &base,
+            Some(&bin_file),
+            &out,
+            Some((
+                Source::File {
+                    format: Format::RawEc3,
+                    size: JOC.len() as u64,
+                    reader: &mut Cursor::new(JOC),
+                },
+                Layout {
+                    dual: true,
+                    original_first: false,
+                    original_default: false,
+                    alternate_group,
+                    ..layout()
+                },
+            )),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        // Video stream is byte-for-byte identical, including DV 8.4 RPU.
+        assert_eq!(data(&out, "0:v:0"), orig_video_bytes);
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        let doc: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let streams = doc["streams"].as_array().unwrap();
+        assert_eq!(streams.len(), 3);
+        let dovi = streams[0]["side_data_list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["dv_profile"] == 8)
+            .unwrap();
+        assert_eq!(dovi["dv_bl_signal_compatibility_id"], 4);
+        assert_eq!(streams[1]["codec_name"], "flac");
+        assert_eq!(streams[1]["bits_per_raw_sample"], "24");
+        assert_eq!(streams[1]["disposition"]["default"], 1);
+        assert_eq!(streams[2]["codec_tag_string"], "ec-3");
+        assert_eq!(
+            streams[2]["disposition"]["default"],
+            i32::from(!alternate_group)
+        );
+        // Decoded 24-bit FLAC matches input PCM sample-for-sample with zero truncation.
+        let decoded = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-map", "0:a:0", "-f", "s32le", "-"])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success());
+        assert_eq!(decoded.stdout, expected_s32);
+        // Original E-AC-3 JOC stream is byte-for-byte intact.
+        assert_eq!(data(&out, "0:a:1"), JOC);
     }
 }

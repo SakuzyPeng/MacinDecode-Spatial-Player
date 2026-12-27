@@ -1210,6 +1210,26 @@ mod tests {
         })
     }
 
+    /// Three rows fill the 142 points left under the filter. With fewer they
+    /// keep their height, and the rest stays empty.
+    fn check_rows(output: &egui::FullOutput, count: usize) {
+        let edges = output.shapes.iter().filter_map(|shape| {
+            let egui::Shape::LineSegment {
+                points: [a, b],
+                stroke,
+            } = &shape.shape
+            else {
+                return None;
+            };
+            (stroke.color == theme::RULE_SOFT && b.x - a.x > 320.).then_some(a.y + 0.5)
+        });
+        let edges: Vec<_> = edges.collect();
+        assert_eq!(edges.len(), count, "{edges:?}");
+        for (edge, index) in edges.iter().zip([1., 2., 3.]) {
+            assert!((edge - (45. + index * 142. / 3.)).abs() < 0.1, "{edges:?}");
+        }
+    }
+
     #[test]
     fn stage_sidebar_finds_fields_in_collapsed_groups_and_copies_values_and_reports() {
         for language in [Language::English, Language::SimplifiedChinese] {
@@ -1269,26 +1289,7 @@ mod tests {
                 };
                 let _ = frame(0., vec![]);
                 let initial = frame(0.1, vec![]);
-                // The section and both fields split all 142 points left
-                // under the filter, including the space below the last field.
-                let edges: Vec<_> = initial
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| {
-                        let egui::Shape::LineSegment {
-                            points: [a, b],
-                            stroke,
-                        } = &shape.shape
-                        else {
-                            return None;
-                        };
-                        (stroke.color == theme::RULE_SOFT && b.x - a.x > 320.).then_some(a.y + 0.5)
-                    })
-                    .collect();
-                assert_eq!(edges.len(), 3, "{edges:?}");
-                for (edge, index) in edges.iter().zip([1., 2., 3.]) {
-                    assert!((edge - (45. + index * 142. / 3.)).abs() < 0.1, "{edges:?}");
-                }
+                check_rows(&initial, 3);
                 let find = |out: &egui::FullOutput, label: &str| {
                     text_bounds(out, label)
                         .unwrap_or_else(|| panic!("missing {label}"))
@@ -1302,10 +1303,12 @@ mod tests {
                 click(header, 0.6);
                 let collapsed = frame(0.7, vec![]);
                 assert!(text_bounds(&collapsed, "48000 Hz").is_none());
+                check_rows(&collapsed, 1);
                 click(find(&collapsed, &tr::stage_filter_fields()), 0.8);
                 let result = frame(0.9, vec![egui::Event::Text("48000".into())]);
                 find(&result, "48000 Hz");
                 assert!(text_bounds(&result, "Channels").is_none());
+                check_rows(&result, 2);
                 let empty = frame(1., vec![egui::Event::Text("xyz".into())]);
                 find(&empty, &tr::bitstream_no_match());
             });

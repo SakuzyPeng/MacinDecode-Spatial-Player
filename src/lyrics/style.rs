@@ -159,7 +159,7 @@ impl Style {
         self.hide_objects && self.embedded()
     }
 
-    pub fn mode_buttons(&mut self, ui: &mut egui::Ui, album: bool) {
+    fn mode_buttons(&mut self, ui: &mut egui::Ui, album: bool) {
         let modes = [
             (Mode::Off, tr::lyrics_mode_off(), tr::lyrics_mode_off_hint()),
             (
@@ -239,20 +239,12 @@ impl Style {
 
     /// Player choices survive track changes. Export only offers controls
     /// applicable to its fixed assets, including a dedicated album layout.
-    pub fn display_controls(
-        &mut self,
-        ui: &mut egui::Ui,
-        export: Option<&super::Assets>,
-        quick: bool,
-    ) {
+    pub fn display_controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
         let album = export.is_some_and(|a| a.lyrics.is_none());
         if album {
             ui.label(tr::lyrics_album_display());
         }
-        // The quick panel sets these into a row of its own.
-        if !quick {
-            self.mode_buttons(ui, album);
-        }
+        self.mode_buttons(ui, album);
         ui.spacing_mut().item_spacing.y = 0.;
         if self.mode == Mode::Off {
             return;
@@ -290,41 +282,34 @@ impl Style {
                 ],
             );
             let inset = self.embedded();
-            if !quick {
-                panel::slider(
-                    ui,
-                    &if inset {
-                        tr::lyrics_niche_depth()
-                    } else {
-                        tr::lyrics_slab_thickness()
-                    },
-                    egui::Slider::new(&mut self.depths[usize::from(!inset)], 0.5..=Self::MAX_DEPTH)
-                        .step_by(0.1)
-                        .fixed_decimals(1)
-                        .suffix("%"),
-                )
-                .on_hover_text(tr::lyrics_depth_hint());
-            }
+            panel::slider(
+                ui,
+                &if inset {
+                    tr::lyrics_niche_depth()
+                } else {
+                    tr::lyrics_slab_thickness()
+                },
+                egui::Slider::new(&mut self.depths[usize::from(!inset)], 0.5..=Self::MAX_DEPTH)
+                    .step_by(0.1)
+                    .fixed_decimals(1)
+                    .suffix("%"),
+            )
+            .on_hover_text(tr::lyrics_depth_hint());
             if inset {
                 let label = tr::lyrics_hide_objects();
-                let hide = if quick {
-                    panel::toggle(ui, &label, &mut self.hide_objects)
+                let fade = if album {
+                    tr::lyrics_fade_over_album()
                 } else {
-                    let fade = if album {
-                        tr::lyrics_fade_over_album()
-                    } else {
-                        tr::lyrics_fade_over_lyrics()
-                    };
-                    // Hidden objects have nothing to fade.
-                    let fade = Switch {
-                        name: &fade,
-                        on: &mut self.fade,
-                        enabled: !self.hide_objects,
-                    };
-                    let hide = Switch::new(&label, &mut self.hide_objects);
-                    let [hide, _] = panel::toggles(ui, [hide, fade]);
-                    hide
+                    tr::lyrics_fade_over_lyrics()
                 };
+                // Hidden objects have nothing to fade.
+                let fade = Switch {
+                    name: &fade,
+                    on: &mut self.fade,
+                    enabled: !self.hide_objects,
+                };
+                let hide = Switch::new(&label, &mut self.hide_objects);
+                let [hide, _] = panel::toggles(ui, [hide, fade]);
                 hide.on_hover_text(tr::lyrics_hide_objects_hint());
             }
         }
@@ -370,7 +355,7 @@ impl Style {
     pub fn controls(&mut self, ui: &mut egui::Ui, export: Option<&super::Assets>) {
         ui.scope(|ui| {
             ui_kit::compact_controls(ui);
-            self.display_controls(ui, export, false);
+            self.display_controls(ui, export);
             if self.mode != Mode::Off {
                 egui::CollapsingHeader::new(tr::lyrics_typography())
                     .id_salt("export-lyrics-motion")
@@ -503,7 +488,7 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(346.);
                 ui_kit::compact_controls(ui);
-                style.display_controls(ui, None, false);
+                style.display_controls(ui, None);
                 style.motion_controls(ui, false);
                 assert_eq!(ui.visuals().widgets.inactive.bg_fill, theme::SURFACE);
                 assert_eq!(ui.visuals().selection.bg_fill, theme::ACCENT_SOFT);
