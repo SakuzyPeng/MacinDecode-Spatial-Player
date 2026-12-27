@@ -17,7 +17,7 @@ player="${CARGO_TARGET_DIR:-target}/release/macindecode-spatial-player"
 [短例](examples/dual.json)使用仓库内 3.072 秒的 E-AC-3 JOC 测试素材和[示意字幕](examples/cues.lrc)。输出为 `docs/examples/dual.mp4`，共 185 帧。第一条音轨直封原音频，第二条双耳 FLAC 默认播放。视频使用 Dolby Vision 8.4。再次运行前请给 `output.path` 换个新文件名，或先移走上一次的输出。
 
 - `--check-project FILE.json` 检查语法、路径、时间轴、音源布局和输出范围，报告采样率、帧数和音轨模式，并在存在常见配置风险（如双轨 FLAC 未排在 `0:a:0` 或外景段开启双耳头追）时打印提醒。紧凑母版会扫描整曲声床。此命令不会打开 GPU 或编码器，无法替代一次短片试导。
-- `--snapshot-project FILE.json [--at MM:SS[,...]] --out-dir DIR` 跳过音频渲染与视频编码，直接按原曲时间点把 GPU 合成帧输出为 PNG 静图，便于秒级核验构图、字幕与清晰度；`--at` 可重复传参，省略时默认抽取 `00:00` 及时间轴全部 cue 点，且允许工程内 `output.path` 已存在。
+- `--snapshot-project FILE.json [--at MM:SS[,...]] --out-dir DIR` 跳过音频渲染与视频编码，按原曲时间将 GPU 合成帧保存为 PNG，方便核对构图、字幕与清晰度。`--at` 可多次指定，省略时抽取 `00:00` 和时间轴全部 cue 点。允许工程的 `output.path` 已存在。若任一目标 PNG 已存在，整批快照会在渲染前停止。重新抽帧请换用新目录或移走同名图片。
 - `--export-project FILE.json` 完成同样的检查后开始渲染。支持的硬件与视频格式见[导出说明](../README.md#导出对象视图)。导出只读取工程、素材和指定配置，输出目录须已存在。检查和导出都会拒绝已存在的目标文件。
 - `--project-schema` 将当前构建的 JSON Schema 写到标准输出。也可直接用[仓库中的 Schema](export-project.schema.json)。编辑器通过 `"$schema"` 做补全和静态校验。播放器不下载 Schema，跨字段约束、实际时长和素材可用性以命令行检查为准。
 

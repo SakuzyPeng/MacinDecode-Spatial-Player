@@ -386,7 +386,15 @@ fn snapshot_targets(
         let secs = total_secs % 60;
         let ms = t.0 % 1000;
         let name = format!("snapshot_{idx:02}_{mins:02}m{secs:02}s{ms:03}.png");
-        entries.push((frame, out_dir.join(name)));
+        let dest = out_dir.join(name);
+        // Reject the whole batch before starting the GPU, including a target
+        // that aliases an input or is a dangling symlink.
+        match dest.symlink_metadata() {
+            Ok(_) => return Err(format!("Snapshot already exists: {}", dest.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Check {}: {e}", dest.display())),
+        }
+        entries.push((frame, dest));
     }
     entries.sort_by_key(|(frame, _)| *frame);
     let max_frame = entries.last().map_or(0, |(f, _)| *f);

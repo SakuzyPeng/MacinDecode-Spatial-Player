@@ -519,6 +519,21 @@ fn run_with_cache(
 }
 
 #[cfg(feature = "master-export")]
+fn save_snapshot(dest: &Path, [width, height]: [u32; 2], bytes: &[u8]) -> Result<(), String> {
+    let img = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, bytes)
+        .ok_or("Invalid RGBA8 snapshot buffer dimensions")?;
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Save {}: {e}", dest.display()))?;
+    img.write_to(file.as_file_mut(), image::ImageFormat::Png)
+        .map_err(|e| format!("Save {}: {e}", dest.display()))?;
+    // Another process may have created the target since the batch was checked.
+    file.persist_noclobber(dest)
+        .map_err(|e| format!("Save {}: {e}", dest.display()))?;
+    Ok(())
+}
+
+#[cfg(feature = "master-export")]
 pub fn snapshots(
     job: &Request,
     targets: &[(u64, PathBuf)],
@@ -532,16 +547,12 @@ pub fn snapshots(
         return Err("Choose a nonempty time range".into());
     }
     let mut renderer = Frames::new(job.gpu.clone(), &job.settings, FrameOutput::Rgba8)?;
-    let [width, height] = job.settings.size;
     let mut written = Vec::with_capacity(targets.len());
     let mut save = |bytes: &[u8]| -> Result<(), String> {
         let (_, dest) = targets
             .get(written.len())
             .ok_or("Snapshot readback exceeded requested target count")?;
-        let img = image::RgbaImage::from_raw(width, height, bytes.to_vec())
-            .ok_or("Invalid RGBA8 snapshot buffer dimensions")?;
-        img.save(dest)
-            .map_err(|e| format!("Save {}: {e}", dest.display()))?;
+        save_snapshot(dest, job.settings.size, bytes)?;
         written.push(dest.clone());
         Ok(())
     };

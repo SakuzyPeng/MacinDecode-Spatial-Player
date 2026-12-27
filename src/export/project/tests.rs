@@ -997,6 +997,23 @@ fn binaural_splices_validate_settings_and_project_warnings_catch_common_pitfalls
 }
 
 #[test]
+fn snapshot_batch_protects_existing_files_even_if_created_after_preflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let times = [model::Time(0), model::Time(500)];
+    let plan = || snapshot_targets(&times, 48_000, 60, 48_000, dir.path());
+    let (targets, _) = plan().unwrap();
+    let dest = &targets[1].1;
+    let original = b"existing artwork";
+    fs::write(dest, original).unwrap();
+    let error = plan().err().unwrap();
+    assert!(error.contains("already exists") && error.contains("snapshot_01_"));
+    assert!(!targets[0].1.exists());
+    assert!(super::super::save_snapshot(dest, [1, 1], &[0; 4]).is_err());
+    assert_eq!(fs::read(dest).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn snapshot_cli_parses_timestamps_and_renders_png_frames_without_encoder() {
     use std::ffi::OsString;
     let parsed = parse_snapshot_args(&[
