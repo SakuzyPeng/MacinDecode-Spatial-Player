@@ -20,7 +20,9 @@ player="${CARGO_TARGET_DIR:-target}/release/macindecode-spatial-player"
 - `--check-project FILE.json` 检查语法、路径、时间轴、音源布局和输出范围，报告采样率、帧数和音轨模式，并在存在常见配置风险（如双轨 FLAC 未排在 `0:a:0` 或外景段开启双耳头追）时打印提醒。紧凑母版会扫描整曲声床。此命令不会打开 GPU 或编码器，无法替代一次短片试导。
 - `--snapshot-project FILE.json [--at MM:SS[,...]] --out-dir DIR` 跳过音频渲染与视频编码，按原曲时间将 GPU 合成帧保存为 PNG，方便核对构图、字幕与清晰度。`--at` 可多次指定，省略时抽取 `00:00` 和时间轴全部 cue 点。每个时间点取该时刻或之后的第一帧，若已进入末帧则取末帧。允许工程的 `output.path` 已存在。若任一目标 PNG 已存在，整批快照会在渲染前停止。重新抽帧请换用新目录或移走同名图片。
 - `--export-project FILE.json` 完成同样的检查后开始渲染。支持的硬件与视频格式见[导出说明](../README.md#导出对象视图)。导出只读取工程、素材和指定配置，输出目录须已存在。检查和导出都会拒绝已存在的目标文件。
-- `--remux-audio FILE.json --video EXISTING.mp4 [--output OUT.mp4]` 跳过 GPU 与视频编码，逐字节保留已有 `.mp4` / `.mov` 的第 1 轨视频（含 HEVC / Dolby Vision 8.4 RPU / ProRes），仅按工程配置重新渲染或拼接双耳音轨并无损封装原音轨。适合调整混音、双耳参数、开场拼接或双轨标志后秒级换轨，无需重渲画面。`--output` 可选，省略时写入工程中的 `output.path`（目标文件不可已存在，且容器扩展名须与 `--video` 一致）。
+- `--remux-audio FILE.json --video EXISTING.mp4 [--output OUT.mp4]` 跳过 GPU 与视频编码，逐字节保留已有 `.mp4` / `.mov` 的第 1 轨视频（含 HEVC / Dolby Vision 8.4 RPU / ProRes），保留时间码等非音频轨道。按工程配置重新渲染或拼接双耳音轨、封装原音轨。`video_only` 会移除所有音轨。换轨不读取封面、歌词或字幕文件，仍会检查音源、音频范围和拼接文件。
+  - 加入音轨时请使用为同一选段导出的视频。程序会在渲染前检查视频轨的呈现时间，允许末帧取整。视频须从零开始，不支持前置空白或复杂编辑列表。时长相同的不同选段仍需自行确认起点。
+  - `--output` 可选，省略时写入工程中的 `output.path`。目标文件须尚未存在，扩展名须与 `--video` 和工程容器一致。
 - `--project-schema` 将当前构建的 JSON Schema 写到标准输出。也可直接用[仓库中的 Schema](export-project.schema.json)。编辑器通过 `"$schema"` 做补全和静态校验。播放器不下载 Schema，跨字段约束、实际时长和素材可用性以命令行检查为准。
 
 ## 复制工程后先改路径

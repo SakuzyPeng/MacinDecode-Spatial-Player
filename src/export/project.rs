@@ -7,6 +7,24 @@ mod scene;
 mod settings;
 mod timeline;
 mod validate;
+
+/// Only the source-clock controls and splices are needed to replace audio.
+pub(super) struct AudioProgram {
+    controls: timeline::Controls,
+    binaural_splices: Vec<super::splice::BinauralSpliceSpec>,
+    binaural_total_frames: u64,
+}
+
+impl AudioProgram {
+    pub(super) fn facing(&self, sample: u64) -> [f32; 3] {
+        self.controls.facing(sample)
+    }
+
+    pub(super) fn binaural_splices(&self) -> (&[super::splice::BinauralSpliceSpec], u64) {
+        (&self.binaural_splices, self.binaural_total_frames)
+    }
+}
+
 pub(crate) struct Program {
     camera: camera::CameraPath,
     scene: scene::ScenePath,
@@ -109,16 +127,6 @@ fn resolve_paths(
     allow_existing_output: bool,
 ) -> Result<SourceKind, String> {
     source.path = settings::input(root, &source.path, "source.path")?;
-    for (name, path) in [
-        ("source.cover", &mut source.cover),
-        ("source.lyrics", &mut source.lyrics),
-        ("source.subtitles", &mut source.subtitles),
-        ("source.companion", &mut source.companion),
-    ] {
-        if let Some(path) = path {
-            *path = settings::input(root, path, name)?;
-        }
-    }
     let kind = source.kind.unwrap_or_else(|| {
         if source
             .path
@@ -163,11 +171,26 @@ fn resolve_paths(
     Ok(kind)
 }
 
-fn resolve(file: &Path) -> Result<Resolved, String> {
-    resolve_for(file, false)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Render,
+    Snapshot,
+    Remux { override_output: bool },
 }
 
-fn resolve_for(file: &Path, allow_existing_output: bool) -> Result<Resolved, String> {
+fn resolve(file: &Path) -> Result<Resolved, String> {
+    resolve_for(file, Purpose::Render)
+}
+
+fn resolve_for(file: &Path, purpose: Purpose) -> Result<Resolved, String> {
+    let allow_existing_output = matches!(
+        purpose,
+        Purpose::Snapshot
+            | Purpose::Remux {
+                override_output: true
+            }
+    );
+    let audio_only = matches!(purpose, Purpose::Remux { .. });
     let Project {
         inherit,
         mut source,
@@ -191,8 +214,14 @@ fn resolve_for(file: &Path, allow_existing_output: bool) -> Result<Resolved, Str
     let mut config = prefs.video_export;
     let mut sound = prefs.output;
     let mut camera = Camera::from_state(config.base_camera.unwrap_or(prefs.camera));
-    let scene = scene.unwrap_or_default();
-    settings::video(&mut config, &output.path, video.unwrap_or_default())?;
+    let mut video = video.unwrap_or_default();
+    if audio_only {
+        video = model::Video {
+            fps: video.fps,
+            ..Default::default()
+        };
+    }
+    settings::video(&mut config, &output.path, video)?;
     let binaural_splices = settings::audio(
         root,
         &mut config,
@@ -201,6 +230,11 @@ fn resolve_for(file: &Path, allow_existing_output: bool) -> Result<Resolved, Str
         clip,
     )?;
     if kind == SourceKind::Adm {
+        if audio_only && !config.audio_mode.original() {
+            source.companion = None;
+        } else if let Some(path) = &mut source.companion {
+            *path = settings::input(root, path, "source.companion")?;
+        }
         if config.audio_mode.original() && source.companion.is_none() {
             return Err(
                 "source.companion: ADM original or dual audio requires a matching spatial track"
@@ -214,12 +248,53 @@ fn resolve_for(file: &Path, allow_existing_output: bool) -> Result<Resolved, Str
             config.plan = false;
             config.lyrics.fade = false;
         }
-    } else {
-        if source.companion.is_some() {
-            return Err("source.companion: only ADM uses a separate original track".into());
-        }
-        if matches!(scene.palette, Some(Palette::Amber | Palette::Compact)) {
+    } else if source.companion.is_some() {
+        return Err("source.companion: only ADM uses a separate original track".into());
+    }
+    let scene = scene.unwrap_or_default();
+    if !audio_only {
+        if kind != SourceKind::Adm
+            && matches!(scene.palette, Some(Palette::Amber | Palette::Compact))
+        {
             return Err("scene.palette: compact and amber require ADM object names".into());
+        }
+        resolve_visuals(
+            root,
+            &mut source,
+            &scene,
+            &timeline,
+            &mut config,
+            &mut camera,
+        )?;
+    }
+    Ok(Resolved {
+        source,
+        kind,
+        output,
+        video: config,
+        audio: sound,
+        binaural_splices,
+        camera,
+        scene,
+        cues: timeline,
+    })
+}
+
+fn resolve_visuals(
+    root: &Path,
+    source: &mut Source,
+    scene: &Scene,
+    timeline: &[Cue],
+    config: &mut Config,
+    camera: &mut Camera,
+) -> Result<(), String> {
+    for (name, path) in [
+        ("source.cover", &mut source.cover),
+        ("source.lyrics", &mut source.lyrics),
+        ("source.subtitles", &mut source.subtitles),
+    ] {
+        if let Some(path) = path {
+            *path = settings::input(root, path, name)?;
         }
     }
     if source.subtitles.is_none()
@@ -248,22 +323,12 @@ fn resolve_for(file: &Path, allow_existing_output: bool) -> Result<Resolved, Str
     if scene.fit_margin.is_some_and(|m| !(1.0..=1.5).contains(&m)) {
         return Err("scene.fit_margin: expected 1.0..1.5".into());
     }
-    settings::scene(&mut config, &mut camera, &scene);
+    settings::scene(config, camera, scene);
     config.lyric_offset = source.lyrics_offset_ms.unwrap_or(0);
-    Ok(Resolved {
-        source,
-        kind,
-        output,
-        video: config,
-        audio: sound,
-        binaural_splices,
-        camera,
-        scene,
-        cues: timeline,
-    })
+    Ok(())
 }
 
-fn warnings(job: &Resolved, program: &Program, rate: u32, frames: u64) -> Vec<String> {
+fn audio_warnings(job: &Resolved) -> Vec<String> {
     let mut out = Vec::new();
     if job.video.audio_mode == super::config::AudioMode::Dual
         && !job.video.prores
@@ -275,6 +340,11 @@ fn warnings(job: &Resolved, program: &Program, rate: u32, frames: u64) -> Vec<St
                 .into(),
         );
     }
+    out
+}
+
+fn warnings(job: &Resolved, program: &Program, rate: u32, frames: u64) -> Vec<String> {
+    let mut out = audio_warnings(job);
     let step = u64::from(rate / 2).max(1);
     let mut exterior_follow_ticks = 0u32;
     let mut sample = 0u64;
@@ -403,7 +473,7 @@ fn snapshot_targets(
 
 fn run_snapshots(args: &[std::ffi::OsString]) -> Result<(), String> {
     let parsed = parse_snapshot_args(args)?;
-    let job = resolve_for(&parsed.project, true)?;
+    let job = resolve_for(&parsed.project, Purpose::Snapshot)?;
     let prepared = input::prepare(&job)?;
     if let Some(program) = &prepared.stage.program {
         for warning in warnings(
@@ -514,7 +584,12 @@ fn run_remux_audio(args: &[std::ffi::OsString]) -> Result<(), String> {
     if !parsed.video.is_file() {
         return Err(format!("--video not found: {}", parsed.video.display()));
     }
-    let mut job = resolve_for(&parsed.project, parsed.output.is_some())?;
+    let mut job = resolve_for(
+        &parsed.project,
+        Purpose::Remux {
+            override_output: parsed.output.is_some(),
+        },
+    )?;
     if let Some(override_out) = parsed.output {
         let out_ext = container_ext(&override_out)?;
         if out_ext != video_ext {
@@ -549,7 +624,7 @@ fn run_remux_audio(args: &[std::ffi::OsString]) -> Result<(), String> {
             "--video container (.{video_ext}) does not match project container"
         ));
     }
-    let prepared = input::prepare(&job)?;
+    let prepared = input::prepare_audio(&job)?;
     eprintln!(
         "Remux audio: {:?}, {} -> {} ({:?}, copy video {})",
         job.kind,
@@ -558,15 +633,8 @@ fn run_remux_audio(args: &[std::ffi::OsString]) -> Result<(), String> {
         job.video.audio_mode,
         parsed.video.display()
     );
-    if let Some(program) = &prepared.stage.program {
-        for warning in warnings(
-            &job,
-            program,
-            prepared.timeline.rate,
-            prepared.source_frames,
-        ) {
-            eprintln!("Warning: {warning}");
-        }
+    for warning in audio_warnings(&job) {
+        eprintln!("Warning: {warning}");
     }
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut last = None;
@@ -576,7 +644,7 @@ fn run_remux_audio(args: &[std::ffi::OsString]) -> Result<(), String> {
             video: parsed.video,
             timeline: prepared.timeline,
             full_length: prepared.full_length,
-            stage: prepared.stage,
+            program: prepared.program,
             settings: job.video,
             audio: job.audio,
             output: job.output.path,

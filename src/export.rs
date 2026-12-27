@@ -616,7 +616,10 @@ pub struct RemuxAudioRequest {
     pub video: PathBuf,
     pub timeline: Timeline,
     pub full_length: Option<u64>,
+    #[cfg(not(feature = "master-export"))]
     pub stage: Stage,
+    #[cfg(feature = "master-export")]
+    program: project::AudioProgram,
     pub settings: Config,
     pub audio: OutputSettings,
     pub output: PathBuf,
@@ -632,16 +635,18 @@ impl RemuxAudioRequest {
         }
     }
 
+    #[cfg(feature = "master-export")]
+    fn facing(&self, sample: u64) -> [f32; 3] {
+        self.program.facing(sample)
+    }
+
+    #[cfg(not(feature = "master-export"))]
     #[allow(
         dead_code,
         clippy::cast_precision_loss,
         reason = "camera animation uses display time in seconds"
     )]
     fn facing(&self, sample: u64) -> [f32; 3] {
-        #[cfg(feature = "master-export")]
-        if let Some(program) = &self.stage.program {
-            return program.facing(sample);
-        }
         let t = self.timeline;
         let seconds = sample.saturating_sub(t.start) as f64 / f64::from(t.rate);
         self.settings
@@ -656,9 +661,10 @@ impl RemuxAudioRequest {
         settings: &'a OutputSettings,
         facing: &'a dyn Fn(u64) -> [f32; 3],
     ) -> offline::Binaural<'a> {
+        #[cfg(not(feature = "master-export"))]
         let track = self.stage.listener_visible(&self.settings);
         #[cfg(feature = "master-export")]
-        let track = self.stage.program.is_some() || track;
+        let track = self.settings.audio_mode.binaural();
         offline::Binaural {
             settings,
             facing: track.then_some(facing),
@@ -667,10 +673,13 @@ impl RemuxAudioRequest {
 
     fn binaural_splices(&self) -> (&[splice::BinauralSpliceSpec], u64) {
         #[cfg(feature = "master-export")]
-        if let Some(program) = &self.stage.program {
-            return program.binaural_splices();
+        {
+            self.program.binaural_splices()
         }
-        (&[], self.timeline.end)
+        #[cfg(not(feature = "master-export"))]
+        {
+            (&[], self.timeline.end)
+        }
     }
 }
 

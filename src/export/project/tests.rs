@@ -1254,6 +1254,45 @@ fn write_stereo_pcm16_wav(path: &Path, rate: u32, frames: u32) {
 
 #[cfg(feature = "openjoc")]
 #[test]
+fn remux_ignores_missing_visual_assets_but_keeps_head_motion_and_audio_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("job.json");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openjoc/seek-history.ec3");
+    let mut doc = json!({
+        "version": 1,
+        "source": { "path": source, "cover": "gone.png", "lyrics":"missing.ttml", "subtitles":"missing.lrc" },
+        "output": { "path": "output.mp4" },
+        "audio": { "mode": "binaural" },
+        "scene": { "cover":"wall", "subtitles":true, "lyrics":"screen" },
+        "timeline": [{"at":"00:01","head":{"yaw":60},"binaural":{"follow":0.5}}]
+    });
+    let purpose = Purpose::Remux {
+        override_output: false,
+    };
+    fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    for mode in [Purpose::Render, Purpose::Snapshot] {
+        assert!(
+            resolve_for(&file, mode)
+                .unwrap_err()
+                .contains("source.cover")
+        );
+    }
+    let job = resolve_for(&file, purpose).unwrap();
+    let audio = input::prepare_audio(&job).unwrap();
+    assert_eq!(audio.full_length, Some(147_456));
+    assert!((audio.program.facing(48_000)[0] - 30.).abs() < 1e-5);
+    doc["audio"]["binaural_splices"] = json!([{"path":"missing.wav"}]);
+    fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+    assert!(
+        resolve_for(&file, purpose)
+            .unwrap_err()
+            .contains("binaural_splices")
+    );
+}
+
+#[cfg(feature = "openjoc")]
+#[test]
 fn remux_audio_cli_parses_args_and_replaces_audio_without_gpu() {
     use std::ffi::OsString;
     let parsed = parse_remux_audio_args(&[
@@ -1306,7 +1345,7 @@ fn remux_audio_cli_parses_args_and_replaces_audio_without_gpu() {
     let out_mov = dir.path().join("remuxed.mov");
     let project_doc = json!({
         "version": 1,
-        "source": { "path": ec3 },
+        "source": { "path": ec3, "lyrics": "missing.ttml", "subtitles": "missing.lrc", "cover": "missing.png" },
         "output": { "path": "base.mov" },
         "video": { "size": [1920, 1080], "fps": 30, "hdr": false },
         "audio": {

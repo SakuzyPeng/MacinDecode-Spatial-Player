@@ -57,7 +57,7 @@ fn check_duration(frames: u64, rate: u32, other: u64, other_rate: u32) -> Result
     Ok(())
 }
 
-fn open(job: &Resolved) -> Result<Input, String> {
+fn open(job: &Resolved, visuals: bool) -> Result<Input, String> {
     let path = &job.source.path;
     let stop = AtomicBool::new(false);
     match job.kind {
@@ -110,7 +110,7 @@ fn open(job: &Resolved) -> Result<Input, String> {
             eprintln!("ADM BWF: {} objects + 7.1.2 bed", stream.objects());
             let channels = stream.objects() + 9;
             let capacity = crate::scene_view::MAX_VIEW_OBJECTS;
-            if job.video.meters && channels > capacity {
+            if visuals && job.video.meters && channels > capacity {
                 return Err(format!(
                     "scene.meters: the panel holds {capacity} full-range channels, this ADM has {channels} including the bed. Set scene.meters to false"
                 ));
@@ -123,7 +123,12 @@ fn open(job: &Resolved) -> Result<Input, String> {
                     .map_err(|e| format!("source.companion: {e}"))?;
                 check_duration(frames, rate, n, info.sample_rate())?;
             }
-            let compact_palette = match job.scene.palette.unwrap_or(Palette::Classic) {
+            let compact_palette = match job
+                .scene
+                .palette
+                .filter(|_| visuals)
+                .unwrap_or(Palette::Classic)
+            {
                 Palette::Classic => None,
                 Palette::Amber => Some(master::palette(stream, master::Palette::Amber)?),
                 Palette::Compact => Some(master::palette(stream, master::Palette::Instruments)?),
@@ -234,8 +239,34 @@ fn prepare_splices(
     Ok((specs, total_frames))
 }
 
+pub(super) struct PreparedAudio {
+    pub source: ExportSource,
+    pub timeline: Timeline,
+    pub full_length: Option<u64>,
+    pub program: super::AudioProgram,
+}
+
+/// Reuse the audio source, range, head motion and splice checks without
+/// reading artwork, compiling shots or scanning the master for colours.
+pub(super) fn prepare_audio(job: &Resolved) -> Result<PreparedAudio, String> {
+    let input = open(job, false)?;
+    let timeline = range(job, input.rate, input.frames)?;
+    let (binaural_splices, binaural_total_frames) = prepare_splices(job, timeline, input.frames)?;
+    Ok(PreparedAudio {
+        source: input.source,
+        timeline,
+        full_length: (job.output.start.is_none() && job.output.end.is_none())
+            .then_some(input.frames),
+        program: super::AudioProgram {
+            controls: super::timeline::Controls::compile(&job.video, input.rate, &job.cues),
+            binaural_splices,
+            binaural_total_frames,
+        },
+    })
+}
+
 pub(super) fn prepare(job: &Resolved) -> Result<Prepared, String> {
-    let input = open(job)?;
+    let input = open(job, true)?;
     let timeline = range(job, input.rate, input.frames)?;
     let mut assets = Assets::for_project(
         input.source.original(),
