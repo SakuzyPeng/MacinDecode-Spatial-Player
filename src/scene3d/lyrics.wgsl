@@ -12,9 +12,9 @@ struct Out {
     @location(4) @interpolate(flat) letter:vec4f,
 }
 @vertex fn vertex(@location(0) p:vec4f,@location(1) uv:vec2f,@location(2) tint:vec4f,@location(3) material:vec4f,@location(4) pattern:vec2f,@location(5) letter:vec4f)->Out{
-    // Interpolate pixel glyphs in their own coordinates. The derivatives
+    // Interpolate glyphs in their own coordinates. The derivatives
     // and the coverage must be the same wherever the atlas stored a letter.
-    let local = select(uv, uv - letter.xy, material.x == 1.);
+    let local = select(uv, uv - letter.xy, material.x == 1. || material.x == 2.);
     return Out(p,local,tint,material,pattern,letter);
 }
 /// The dots of the pixel face. On a flat display each fills whole pixels and is
@@ -46,6 +46,33 @@ fn dots(uv:vec2f,dx:vec2f,dy:vec2f,letter:vec4f)->f32{
         }
     }
     return ink/(box.x*box.y);
+}
+// A smooth glyph has a transparent border. Keep the bilinear footprint
+// inside its own texels and account for the missing ink at the edges.
+fn glyph_tap(p:vec2f, letter:vec4f, texel:vec2f)->f32{
+    let extent = letter.zw - letter.xy;
+    let weight = clamp(min(p, extent-p)+vec2f(0.5), vec2f(0.), vec2f(1.));
+    let centre = clamp(p, vec2f(0.5), extent-vec2f(0.5));
+    let uv = (letter.xy + centre) * texel;
+    return textureSampleLevel(glyphs,filtering,uv,0.).a * weight.x * weight.y;
+}
+fn smooth_glyph(uv:vec2f, dx:vec2f, dy:vec2f, letter:vec4f)->f32{
+    let texel = vec2f(1.) / vec2f(textureDimensions(glyphs));
+    // On a tilted wall one axis can shrink much more than the other.
+    // Sample each independently, with a single tap at ordinary sizes.
+    let count = clamp(ceil(vec2f(length(dx),length(dy))*0.65),vec2f(1.),vec2f(6.));
+    let n = vec2i(count);
+    if all(n == vec2i(1)) { return glyph_tap(uv,letter,texel); }
+    let step = vec2f(1.) / count;
+    var sum = 0.;
+    for(var y=0; y<n.y; y++){
+        let oy = (f32(y)+0.5)*step.y-0.5;
+        for(var x=0; x<n.x; x++){
+            let ox = (f32(x)+0.5)*step.x-0.5;
+            sum += glyph_tap(uv+dx*ox+dy*oy,letter,texel);
+        }
+    }
+    return sum * step.x * step.y;
 }
 fn pixel(in:Out)->vec4f{
     // Derivatives have to come before any pixel goes a way of its own.
@@ -102,7 +129,7 @@ fn pixel(in:Out)->vec4f{
         if kind==1.0 {
             ink.a*=dots(in.uv,dx,dy,in.letter);
         }else{
-            ink.a*=textureSampleLevel(glyphs,filtering,in.uv/vec2f(textureDimensions(glyphs)),0.).a;
+            ink.a*=smooth_glyph(in.uv,dx,dy,in.letter);
         }
         // Integer hash is stable across adapters, seek and export order.
         let grid=vec2u(floor(max(in.pattern,vec2f(0.0))));

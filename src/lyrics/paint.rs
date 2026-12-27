@@ -34,6 +34,18 @@ pub struct Vertex {
 }
 #[cfg(test)]
 impl Vertex {
+    /// A smooth glyph for offscreen tests with a synthetic atlas.
+    pub(crate) fn test_glyph(clip: [f32; 4], uv: [f32; 2], letter: [f32; 4]) -> Self {
+        Self {
+            clip,
+            uv,
+            tint: [1.; 4],
+            material: [2., 1., 1., 0.],
+            pattern: [0.; 2],
+            letter,
+        }
+    }
+
     /// Whether this is part of a letter in the pixel face.
     pub fn is_dotted(&self) -> bool {
         (self.material[0] - 1.).abs() < 0.1

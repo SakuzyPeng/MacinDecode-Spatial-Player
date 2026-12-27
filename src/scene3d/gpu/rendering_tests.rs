@@ -920,6 +920,86 @@ fn wall_line(rect: Rect, line: &str) -> SceneCallback {
     scene_callback(rect, &camera, &mesh).with_lyrics(Some(layer))
 }
 
+/// Measure the same smooth glyph at eight subpixel offsets in one draw.
+/// Its 48 one-texel stripes should average to half coverage. The empty
+/// glyph beside it has solid ink just beyond the atlas's one-texel gap.
+#[test]
+#[ignore = "requires a GPU adapter to measure minified glyphs"]
+#[allow(clippy::cast_precision_loss, reason = "small test texture coordinates")]
+fn minified_glyphs_stay_temporally_stable_without_neighbor_bleed() {
+    use crate::lyrics::paint::Vertex;
+    use crate::scene3d::lyrics_gpu::Renderer;
+
+    let (device, queue) = device_and_queue();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut scene = SceneRenderer::new(&device, format);
+    scene.resize_target(&device, [WIDTH, HEIGHT], TargetSlot::Scene, false);
+    let target = scene.targets[TargetSlot::Scene as usize].as_ref().unwrap();
+    let mut renderer = Renderer::new(&device, format, MSAA_SAMPLES);
+
+    let mut atlas = vec![0; 128 * 64 * 4];
+    for y in 4..52 {
+        for x in 4..126 {
+            if (x < 52 && y % 2 == 0) || x >= 102 {
+                atlas[(y * 128 + x) * 4 + 3] = 255;
+            }
+        }
+    }
+    let mut vertices = Vec::new();
+    let mut quad = |x: f32, y: f32, width: f32, left: f32| {
+        let letter = [left, 4., left + 48., 52.];
+        for [u, v] in [[0., 0.], [1., 0.], [1., 1.], [1., 1.], [0., 1.], [0., 0.]] {
+            let clip = [
+                2. * (x + width * u) / WIDTH as f32 - 1.,
+                1. - 2. * (y + 8. * v) / HEIGHT as f32,
+                0.5,
+                1.,
+            ];
+            vertices.push(Vertex::test_glyph(
+                clip,
+                [left + 48. * u, 4. + 48. * v],
+                letter,
+            ));
+        }
+    };
+    for phase in 0..8_u8 {
+        let shift = f32::from(phase) / 8.;
+        let y = 8. + f32::from(phase) * 20.;
+        quad(8., y + shift, 8., 4.);
+        quad(32., y + shift, 48., 4.);
+        quad(96. + shift, y, 8., 53.);
+    }
+    renderer.prepare_test_glyphs(&device, &queue, [128, 64], &atlas, vertices);
+    let output = texture(&device, format, 1);
+    let view = output.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.paint(&mut target.begin(&mut encoder, &view, wgpu::Color::BLACK));
+    queue.submit([encoder.finish()]);
+    let pixels = readback(&device, &queue, &output);
+    let red = |x: usize, y: usize| pixels[(y * WIDTH as usize + x) * 4];
+    for left in [8, 32] {
+        let means = std::array::from_fn::<_, 8, _>(|phase| {
+            let top = 10 + phase * 20;
+            let mut sum = 0.;
+            for y in top..top + 4 {
+                for x in left + 2..left + 6 {
+                    sum += f32::from(red(x, y));
+                }
+            }
+            sum / (16. * 255.)
+        });
+        let low = means.into_iter().fold(f32::INFINITY, f32::min);
+        let high = means.into_iter().fold(f32::NEG_INFINITY, f32::max);
+        eprintln!("Smooth glyph coverage at x={left}: {means:?}");
+        assert!(low > 0.38 && high < 0.62 && high - low < 0.08, "{means:?}");
+    }
+    for y in 0..HEIGHT as usize {
+        for x in 94..108 {
+            assert_eq!(red(x, y), 0, "neighbour bled into empty glyph at {x}, {y}");
+        }
+    }
+}
+
 /// At this scale each pixel covers more than three dots. A one-dot stroke
 /// must survive wherever earlier lines left space for it in the atlas.
 #[test]
