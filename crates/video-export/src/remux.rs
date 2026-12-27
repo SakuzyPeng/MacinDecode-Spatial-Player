@@ -154,6 +154,8 @@ type Mux = unsafe extern "C" fn(
     u32,
 ) -> i32;
 
+type CheckVideo = unsafe extern "C" fn(*const c_char, u64, u32, *mut c_char, u32) -> i32;
+
 type ReplaceAudio = unsafe extern "C" fn(
     *const Input,
     *const c_char,
@@ -177,9 +179,10 @@ fn library() -> Result<libloading::Library, String> {
     // SAFETY: remux_bridge_version matches the bundled remux.c bridge.
     let bridge = unsafe {
         lib.get::<unsafe extern "C" fn() -> u32>(b"remux_bridge_version\0")
-            .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?()
+            .map_err(|_| "Outdated video-export remux bridge (rebuild runtime)".to_owned())?(
+        )
     };
-    if bridge != 3 {
+    if bridge != 4 {
         return Err(format!("Unsupported remux bridge version {bridge}"));
     }
     Ok(lib)
@@ -187,6 +190,35 @@ fn library() -> Result<libloading::Library, String> {
 
 pub fn verify_runtime() -> Result<(), String> {
     library().map(drop)
+}
+
+/// Check the existing video's presentation timeline against the replacement
+/// audio range, in source samples. This does not open an encoder.
+pub fn check_video(video: &Path, frames: u64, rate: u32) -> Result<(), String> {
+    let path = path_string(video)?;
+    let _guard = SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lib = library()?;
+    // SAFETY: the versioned bridge borrows the path and error buffer for
+    // this synchronous call only. The buffer is zeroed and NUL-terminated.
+    let check =
+        unsafe { lib.get::<CheckVideo>(b"remux_check_video\0") }.map_err(|e| e.to_string())?;
+    let mut error = [0 as c_char; 512];
+    let result = unsafe {
+        check(
+            path.as_ptr(),
+            frames,
+            rate,
+            error.as_mut_ptr(),
+            error.len() as u32,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+    Err(format!("Video preflight failed ({result}): {message}"))
 }
 
 /// Both paths must be distinct, disposable scratch files. Only the caller
@@ -287,6 +319,7 @@ pub fn mux<'a>(
 
 /// Keep track 1 video from `video` untouched while replacing all audio tracks
 /// with an optional encoded binaural MP4/MOV and/or an original spatial track.
+/// The output must be a new path. Publish it only after verification.
 pub fn replace_audio<'a>(
     video: &Path,
     binaural: Option<&Path>,
@@ -294,9 +327,35 @@ pub fn replace_audio<'a>(
     original: Option<(Source<'a>, Layout)>,
     stop: &'a AtomicBool,
 ) -> Result<(), String> {
-    if video == output || binaural == Some(output) {
-        return Err("Invalid audio-replace request".into());
+    // Reject every occupied name, including dangling symlinks and hard links
+    // to any input. Never hand GPAC a caller-supplied destination to truncate.
+    match output.symlink_metadata() {
+        Ok(_) => return Err(format!("Output already exists: {}", output.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Check {}: {e}", output.display())),
     }
+    let parent = output
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let scratch = tempfile::Builder::new()
+        .prefix(".remux-")
+        .tempfile_in(parent)
+        .map_err(|e| format!("Create remux scratch file: {e}"))?
+        .into_temp_path();
+    write_replacement(video, binaural, &scratch, original, stop)?;
+    scratch
+        .persist_noclobber(output)
+        .map_err(|e| format!("Save {}: {e}", output.display()))
+}
+
+fn write_replacement<'a>(
+    video: &Path,
+    binaural: Option<&Path>,
+    output: &Path,
+    original: Option<(Source<'a>, Layout)>,
+    stop: &'a AtomicBool,
+) -> Result<(), String> {
     if let Some((_, layout)) = &original
         && (layout.rate == 0 || layout.frames == 0 || layout.dual != binaural.is_some())
     {
@@ -315,8 +374,8 @@ pub fn replace_audio<'a>(
     let lib = library()?;
     // SAFETY: the function belongs to the loaded versioned bridge, which
     // stays loaded through all calls, including error cleanup.
-    let replace = unsafe { lib.get::<ReplaceAudio>(b"remux_replace_audio\0") }
-        .map_err(|e| e.to_string())?;
+    let replace =
+        unsafe { lib.get::<ReplaceAudio>(b"remux_replace_audio\0") }.map_err(|e| e.to_string())?;
     let mut state_slot = None;
     let mut input_slot = None;
     if let Some((source, layout)) = original {
@@ -369,9 +428,7 @@ pub fn replace_audio<'a>(
                 .as_ref()
                 .map_or(std::ptr::null(), std::ptr::from_ref),
             video.as_ptr(),
-            binaural
-                .as_ref()
-                .map_or(std::ptr::null(), |p| p.as_ptr()),
+            binaural.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
             directory.as_ptr(),
             output.as_ptr(),
             error.as_mut_ptr(),

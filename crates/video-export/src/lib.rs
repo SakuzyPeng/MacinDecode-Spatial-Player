@@ -422,8 +422,10 @@ impl AudioWriter {
     }
 
     pub fn finish(self) -> Result<(), String> {
-        self.api
-            .check(unsafe { (self.api.finish)(self.handle, 0) }, "Finalize audio")
+        self.api.check(
+            unsafe { (self.api.finish)(self.handle, 0) },
+            "Finalize audio",
+        )
     }
 }
 

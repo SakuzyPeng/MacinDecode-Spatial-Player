@@ -329,6 +329,168 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
 }
 
 #[test]
+fn replacement_never_truncates_inputs_or_publishes_a_partial_file() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("source.mov");
+    video(&src, Audio::Alac, true, false, 1600);
+    let before = fs::read(&src).unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    let link = root.join("hardlink.mov");
+    fs::hard_link(&src, &link).unwrap();
+    let check = |dest: &Path| {
+        let err =
+            remux::replace_audio(&src, None, dest, None, &AtomicBool::new(false)).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read(&src).unwrap(), before);
+    };
+    check(&src);
+    check(&root.join("sub/../source.mov"));
+    check(&link);
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias.mov");
+        std::os::unix::fs::symlink(&src, &alias).unwrap();
+        check(&alias);
+    }
+    let out = root.join("new.mov");
+    let count = fs::read_dir(root).unwrap().count();
+    // A video is not a valid audio-only source. Fail after opening the movie.
+    assert!(remux::replace_audio(&src, Some(&src), &out, None, &AtomicBool::new(false)).is_err());
+    assert!(!out.exists());
+    assert_eq!(fs::read(&src).unwrap(), before);
+    assert_eq!(fs::read_dir(root).unwrap().count(), count);
+}
+
+#[test]
+fn replacement_checks_the_video_clock_and_both_audio_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("video.mov");
+    let out = dir.path().join("out.mov");
+    let stop = AtomicBool::new(false);
+    // 30 fps rounds this up to 93 frames, slightly longer than the audio.
+    video(&src, Audio::Silent, true, false, SAMPLES);
+    remux::check_video(&src, SAMPLES, 48_000).unwrap();
+    remux::check_video(&src, SAMPLES * 2, 96_000).unwrap();
+    for frames in [48_000, 6 * 48_000] {
+        let error = remux::check_video(&src, frames, 48_000).unwrap_err();
+        assert!(error.contains("Duration mismatch"), "{error}");
+    }
+
+    let bin = dir.path().join("one-second.mov");
+    let mut writer =
+        macindecode_video_export::AudioWriter::open(&bin, true, Audio::Alac, 48_000, 30).unwrap();
+    writer.audio(&vec![0.; 96_000]).unwrap();
+    writer.finish().unwrap();
+    let error = remux::replace_audio(&src, Some(&bin), &out, None, &stop).unwrap_err();
+    assert!(error.contains("Duration mismatch"), "{error}");
+    assert!(!out.exists());
+
+    let short = dir.path().join("short.mov");
+    video(&short, Audio::Silent, true, false, 24_000);
+    let error = remux::replace_audio(
+        &short,
+        None,
+        &out,
+        Some((
+            Source::File {
+                format: Format::RawEc3,
+                size: JOC.len() as u64,
+                reader: &mut Cursor::new(JOC),
+            },
+            Layout {
+                dual: false,
+                ..layout()
+            },
+        )),
+        &stop,
+    )
+    .unwrap_err();
+    assert!(error.contains("Duration mismatch"), "{error}");
+    assert!(!out.exists());
+}
+
+#[test]
+#[ignore = "requires ffmpeg to create a leading empty edit"]
+fn a_leading_empty_video_edit_cannot_shift_the_replacement_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("source.mov");
+    video(&src, Audio::Silent, true, false, SAMPLES);
+    let shifted = dir.path().join("shifted.mov");
+    let result = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&src)
+        .args(["-c", "copy", "-output_ts_offset", "2"])
+        .arg(&shifted)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let error = remux::check_video(&shifted, SAMPLES, 48_000).unwrap_err();
+    assert!(error.contains("start at zero"), "{error}");
+}
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe to create and inspect a ProRes timecode track"]
+fn replacement_preserves_timecode_payload_and_video_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("source.mov");
+    let base = root.join("timecode.mov");
+    video(&src, Audio::Silent, true, false, SAMPLES);
+    let result = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&src)
+        .args(["-c", "copy", "-timecode", "10:00:00:00"])
+        .arg(&base)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let bin = root.join("bin.mov");
+    let mut writer =
+        macindecode_video_export::AudioWriter::open(&bin, true, Audio::Alac, 48_000, 30).unwrap();
+    writer.audio(&vec![0.25; 2 * SAMPLES as usize]).unwrap();
+    writer.finish().unwrap();
+    let stop = AtomicBool::new(false);
+    let mut input = base.clone();
+    for first in [false, true] {
+        let out = root.join(format!("new-{first}.mov"));
+        remux::replace_audio(
+            &input,
+            Some(&bin),
+            &out,
+            Some((
+                Source::File {
+                    format: Format::RawEc3,
+                    size: JOC.len() as u64,
+                    reader: &mut Cursor::new(JOC),
+                },
+                Layout {
+                    original_first: first,
+                    ..layout()
+                },
+            )),
+            &stop,
+        )
+        .unwrap();
+        assert_eq!(data(&base, "0:v:0"), data(&out, "0:v:0"));
+        assert_eq!(data(&base, "0:d:0"), data(&out, "0:d:0"));
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-show_streams", "-of", "json"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        let info: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let tracks = info["streams"].as_array().unwrap();
+        assert_eq!(tracks.len(), 4);
+        assert_eq!(tracks[0]["tags"]["timecode"], "10:00:00:00");
+        assert_eq!(tracks[3]["codec_tag_string"], "tmcd");
+        assert_eq!(tracks[if first { 1 } else { 2 }]["codec_name"], "eac3");
+        input = out;
+    }
+}
+
+#[test]
 fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
     let dir = tempfile::tempdir().unwrap();
     let video_src = dir.path().join("source.mov");
@@ -370,8 +532,14 @@ fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
 
     // Binaural-only replacement strips original track and keeps video.
     let bin_out = dir.path().join("replaced-bin.mov");
-    remux::replace_audio(&dual_out, Some(&bin_file), &bin_out, None, &AtomicBool::new(false))
-        .unwrap();
+    remux::replace_audio(
+        &dual_out,
+        Some(&bin_file),
+        &bin_out,
+        None,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     let bytes = std::fs::read(&bin_out).unwrap();
     assert!(bytes.windows(8).any(|s| s == b"Binaural"));
     assert!(!bytes.windows(8).any(|s| s == b"Original"));

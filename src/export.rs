@@ -202,9 +202,10 @@ impl CachedAudio {
         writer: &mut macindecode_video_export::AudioWriter,
     ) -> Result<(), String> {
         while self.sent_frames < self.total_frames {
-            let chunk_frames =
-                usize::try_from((self.total_frames - self.sent_frames).min(AUDIO_CHUNK_FRAMES as u64))
-                    .expect("bounded chunk frame count");
+            let chunk_frames = usize::try_from(
+                (self.total_frames - self.sent_frames).min(AUDIO_CHUNK_FRAMES as u64),
+            )
+            .expect("bounded chunk frame count");
             self.scratch.resize(chunk_frames * 2, 0.0);
             self.reader
                 .read_exact(bytemuck::cast_slice_mut(&mut self.scratch))
@@ -704,7 +705,9 @@ pub fn remux_audio(
     if job.settings.audio_mode.original() {
         original::validate(&job.source, t, job.full_length)?;
     }
-    macindecode_video_export::remux::verify_runtime()?;
+    if job.settings.audio_mode != config::AudioMode::VideoOnly {
+        macindecode_video_export::remux::check_video(&job.video, t.end - t.start, t.rate)?;
+    }
     let mut audio = job.audio.clone();
     audio.mode = SpatialBackendKind::SafBinaural;
     audio.headphones.bypassed = !job.settings.headphones;
@@ -820,11 +823,8 @@ pub fn remux_audio(
     };
     offline::check_cancel(stop)?;
     progress("Muxing replaced audio", total, Instant::now());
-    let result = tempfile::Builder::new()
-        .suffix(suffix)
-        .tempfile_in(mux_dir.path())
-        .map_err(|e| e.to_string())?
-        .into_temp_path();
+    let result = tempfile::TempPath::try_from_path(mux_dir.path().join(format!("result{suffix}")))
+        .map_err(|e| e.to_string())?;
     original::replace_audio(
         job.source.original(),
         t,

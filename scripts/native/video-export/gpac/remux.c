@@ -199,6 +199,7 @@ done:
 static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
                            u32 tag) {
   const Input *in = s->input;
+  u32 track = gf_isom_get_track_count(file) + 1;
   GF_Err e = align_clock(file, in->rate);
   if (e)
     return e;
@@ -220,7 +221,7 @@ static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
       return e;
     // MOV defaults to QuickTime v1 plus wave. Keep the same ISO sample
     // entry and direct dac4/dec3 configuration as MP4 for spatial readers.
-    return gf_isom_set_audio_info(file, 2 + in->dual, 1, in->rate, 2, 16,
+    return gf_isom_set_audio_info(file, track, 1, in->rate, 2, 16,
                                   GF_IMPORT_AUDIO_SAMPLE_ENTRY_v0_2);
   }
   GF_ISOFile *orig = gf_isom_open(imp.in_name, GF_ISOM_OPEN_READ, NULL);
@@ -251,16 +252,63 @@ static GF_Err import_audio(GF_ISOFile *file, Source *s, GF_FileIO *io,
   if (!e)
     e = gf_media_import(&imp);
   if (!e && (gf_isom_get_sample_count(orig, selected) !=
-                 gf_isom_get_sample_count(file, 2 + in->dual) ||
+                 gf_isom_get_sample_count(file, track) ||
              gf_isom_get_media_data_size(orig, selected) !=
-                 gf_isom_get_media_data_size(file, 2 + in->dual)))
+                 gf_isom_get_media_data_size(file, track)))
     e = GF_ISOM_INVALID_FILE;
   gf_isom_delete(orig);
   return e;
 }
 
+// Compare presentation clocks, not the movie duration (which includes the
+// outgoing audio). A normal edit can compensate for reordered video frames.
+static GF_Err check_video(GF_ISOFile *file, u64 frames, u32 rate,
+                          char *error, u32 capacity) {
+  if (!file || gf_isom_get_media_type(file, 1) != GF_ISOM_MEDIA_VISUAL)
+    return GF_ISOM_INVALID_FILE;
+  u32 count = gf_isom_get_sample_count(file, 1);
+  u32 clock = gf_isom_get_timescale(file);
+  u32 media = gf_isom_get_media_timescale(file, 1);
+  if (!count || !clock || !media || !rate || !frames)
+    return GF_ISOM_INVALID_FILE;
+
+  s64 offset = 0;
+  if (gf_isom_get_edits_count(file, 1) > 1 ||
+      gf_isom_get_edit_list_type(file, 1, &offset)) {
+    snprintf(error, capacity,
+             "Video must start at zero without gaps or complex edits");
+    return GF_NOT_SUPPORTED;
+  }
+  GF_ISOSample *first = gf_isom_get_sample_info(file, 1, 1, NULL, NULL);
+  if (!first)
+    return GF_ISOM_INVALID_FILE;
+  double start = (double)first->DTS + first->CTS_Offset + offset;
+  gf_isom_sample_del(&first);
+  if (start > 0) {
+    snprintf(error, capacity, "Video starts at %.6f s, expected zero",
+             start / media);
+    return GF_NOT_SUPPORTED;
+  }
+
+  double duration = (double)gf_isom_get_track_duration(file, 1) / clock;
+  double audio = (double)frames / rate;
+  // The last video frame can extend beyond the final sample. Allow a tick
+  // for container rounding and sample-rate conversion on the audio side.
+  double tick = 1.0 / clock + 1.0 / rate;
+  double last = (double)gf_isom_get_sample_duration(file, 1, count) / media;
+  if (duration + tick < audio || duration > audio + last + tick) {
+    snprintf(error, capacity,
+             "Duration mismatch: video %.6f s, audio %.6f s (last frame %.6f s)",
+             duration, audio, last);
+    return GF_NON_COMPLIANT_BITSTREAM;
+  }
+  return GF_OK;
+}
+
 static GF_Err import_binaural(GF_ISOFile *file, const char *path,
-                              u32 *samples_out, u64 *bytes_out) {
+                              u32 *samples_out, u64 *bytes_out,
+                              char *error, u32 capacity) {
+  u32 track = gf_isom_get_track_count(file) + 1;
   GF_ISOFile *bin = gf_isom_open(path, GF_ISOM_OPEN_READ, NULL);
   if (!bin)
     return GF_ISOM_INVALID_FILE;
@@ -274,7 +322,10 @@ static GF_Err import_binaural(GF_ISOFile *file, const char *path,
   u64 bytes = gf_isom_get_media_data_size(bin, 1);
   if (!samples)
     goto done;
-  e = align_clock(file, gf_isom_get_timescale(bin));
+  e = check_video(file, gf_isom_get_track_duration(bin, 1),
+                  gf_isom_get_timescale(bin), error, capacity);
+  if (!e)
+    e = align_clock(file, gf_isom_get_timescale(bin));
   if (!e) {
     GF_MediaImporter imp = {0};
     imp.dest = file;
@@ -282,9 +333,9 @@ static GF_Err import_binaural(GF_ISOFile *file, const char *path,
     imp.trackID = gf_isom_get_track_id(bin, 1);
     e = gf_media_import(&imp);
   }
-  if (!e && (gf_isom_get_track_count(file) != 2 ||
-             gf_isom_get_sample_count(file, 2) != samples ||
-             gf_isom_get_media_data_size(file, 2) != bytes))
+  if (!e && (gf_isom_get_track_count(file) != track ||
+             gf_isom_get_sample_count(file, track) != samples ||
+             gf_isom_get_media_data_size(file, track) != bytes))
     e = GF_ISOM_INVALID_FILE;
   if (!e) {
     *samples_out = samples;
@@ -292,6 +343,37 @@ static GF_Err import_binaural(GF_ISOFile *file, const char *path,
   }
 done:
   gf_isom_delete(bin);
+  return e;
+}
+
+// Keep increasing video/audio IDs for readers that sort by ID. A retained
+// timecode or subtitle track may already own one. GPAC updates its references
+// when assigning it a free ID outside the video/audio range.
+static GF_Err assign_track_id(GF_ISOFile *file, u32 track) {
+  u32 owner = gf_isom_get_track_by_id(file, track);
+  if (owner && owner != track) {
+    u32 id = 4;
+    while (gf_isom_get_track_by_id(file, id))
+      ++id;
+    GF_Err e = gf_isom_set_track_id(file, owner, id);
+    if (e)
+      return e;
+  }
+  return gf_isom_set_track_id(file, track, track);
+}
+
+// Position each import before adding the next one. Reordering a track can
+// also renumber the other tracks after old audio slots have been removed.
+static GF_Err position_audio(GF_ISOFile *file, u32 slot) {
+  u32 last = gf_isom_get_track_count(file);
+  if (gf_isom_get_media_type(file, last) != GF_ISOM_MEDIA_AUDIO)
+    return GF_ISOM_INVALID_FILE;
+  if (last == slot)
+    return GF_OK;
+  u32 id = gf_isom_get_track_id(file, last);
+  GF_Err e = gf_isom_set_track_index(file, last, slot, NULL, NULL);
+  if (!e && gf_isom_get_track_id(file, slot) != id)
+    return GF_ISOM_INVALID_FILE;
   return e;
 }
 
@@ -306,17 +388,12 @@ static GF_Err arrange_tracks(GF_ISOFile *file, Bool has_binaural,
     GF_Err e = gf_isom_set_track_index(file, 3, 2, NULL, NULL);
     if (e)
       return e;
-    // Keep increasing track IDs for players that sort by ID instead of order.
-    e = gf_isom_set_track_id(file, 3,
-                             gf_isom_get_track_id(file, 2) == 4 ? 5 : 4);
-    if (e)
-      return e;
   }
   for (u32 track = 2; track <= 1 + audio_count; ++track) {
     Bool original = has_original && (!dual || ((track == 2) == original_first));
     Bool grouped = dual && alternate_group;
     Bool enabled = !grouped || (original == original_default);
-    GF_Err e = gf_isom_set_track_id(file, track, track);
+    GF_Err e = assign_track_id(file, track);
     if (!e)
       e = gf_isom_set_handler_name(file, track,
                                    original ? "Original" : "Binaural");
@@ -335,9 +412,10 @@ static GF_Err arrange(GF_ISOFile *file, const Input *in) {
                         in->original_default != 0, in->alternate_group != 0);
 }
 
-static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
+static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures,
+                     u32 retained) {
   u32 track = in->dual && !in->original_first ? 3 : 2;
-  if (gf_isom_get_track_count(file) != 2 + in->dual ||
+  if (gf_isom_get_track_count(file) != retained + 1 + in->dual ||
       gf_isom_get_sample_count(file, 1) != pictures ||
       gf_isom_get_media_subtype(file, track, 1) != tag ||
       !gf_isom_get_sample_count(file, track) ||
@@ -368,7 +446,7 @@ static GF_Err verify(GF_ISOFile *file, const Input *in, u32 tag, u32 pictures) {
 }
 
 API u32 remux_abi(void) { return gf_gpac_abi_major(); }
-API u32 remux_bridge_version(void) { return 3; }
+API u32 remux_bridge_version(void) { return 4; }
 
 static void quiet(const void *opaque, const char *stage, u64 done, u64 total) {
   (void)opaque;
@@ -439,7 +517,7 @@ API int remux_original(const Input *in, const char *video, const char *dir,
     goto done;
   step = "Check audio order and duration";
   movie = gf_isom_open(output, GF_ISOM_OPEN_READ, NULL);
-  e = movie ? verify(movie, in, tags[in->kind], pictures)
+  e = movie ? verify(movie, in, tags[in->kind], pictures, 1)
             : GF_ISOM_INVALID_FILE;
 done:
   if (movie)
@@ -450,6 +528,22 @@ done:
     snprintf(error, capacity, "%s: %s", step, gf_error_to_string(e));
     error[capacity - 1] = 0;
   }
+  gf_sys_close();
+  return e;
+}
+
+// Reject incompatible video before the player spends time rendering audio.
+API int remux_check_video(const char *path, u64 frames, u32 rate, char *error,
+                          u32 capacity) {
+  GF_Err e = gf_sys_init(GF_MemTrackerNone, "0");
+  if (e)
+    return e;
+  GF_ISOFile *movie = gf_isom_open(path, GF_ISOM_OPEN_READ, NULL);
+  e = check_video(movie, frames, rate, error, capacity);
+  if (movie)
+    gf_isom_delete(movie);
+  if (e && capacity && !error[0])
+    snprintf(error, capacity, "Check source video: %s", gf_error_to_string(e));
   gf_sys_close();
   return e;
 }
@@ -507,21 +601,23 @@ API int remux_replace_audio(const Input *in, const char *video,
     e = GF_ISOM_INVALID_FILE;
     goto done;
   }
+  if (has_original) {
+    e = check_video(movie, in->frames, in->rate, error, capacity);
+    if (e)
+      goto done;
+  }
   step = "Remove previous audio";
   for (u32 t = existing; t >= 2; --t) {
-    if (gf_isom_get_media_type(movie, t) != GF_ISOM_MEDIA_AUDIO) {
-      e = GF_NOT_SUPPORTED;
-      goto done;
-    }
+    if (gf_isom_get_media_type(movie, t) != GF_ISOM_MEDIA_AUDIO)
+      continue;
     e = gf_isom_remove_track(movie, t);
     if (e)
       goto done;
   }
-  if (gf_isom_get_track_id(movie, 1) != 1) {
-    e = gf_isom_set_track_id(movie, 1, 1);
-    if (e)
-      goto done;
-  }
+  u32 retained = gf_isom_get_track_count(movie);
+  e = assign_track_id(movie, 1);
+  if (e)
+    goto done;
   e = gf_isom_set_final_name(movie, output);
   if (!e)
     e = gf_isom_set_storage_mode(movie, GF_ISOM_STORE_DRIFT_INTERLEAVED);
@@ -529,7 +625,9 @@ API int remux_replace_audio(const Input *in, const char *video,
     goto done;
   if (has_binaural) {
     step = "Import binaural audio";
-    e = import_binaural(movie, binaural, &bin_samples, &bin_bytes);
+    e = import_binaural(movie, binaural, &bin_samples, &bin_bytes, error, capacity);
+    if (!e)
+      e = position_audio(movie, 2);
     if (e)
       goto done;
   }
@@ -537,12 +635,15 @@ API int remux_replace_audio(const Input *in, const char *video,
     step = "Import original audio";
     e = import_audio(movie, &source, io, tags[in->kind]);
     if (!e && (source.error ||
-               gf_isom_get_track_count(movie) != 1 + has_binaural + 1))
+               gf_isom_get_track_count(movie) != retained + has_binaural + 1))
       e = GF_IO_ERR;
+    if (!e)
+      e = position_audio(movie, 2 + has_binaural);
     if (e)
       goto done;
   }
   step = "Set audio order";
+  u32 added = (has_binaural ? 1 : 0) + (has_original ? 1 : 0);
   e = arrange_tracks(movie, has_binaural, has_original,
                      has_original ? in->original_first != 0 : GF_FALSE,
                      has_original ? in->original_default != 0 : GF_FALSE,
@@ -560,8 +661,7 @@ API int remux_replace_audio(const Input *in, const char *video,
     e = GF_ISOM_INVALID_FILE;
     goto done;
   }
-  u32 expected_tracks = 1 + (has_binaural ? 1 : 0) + (has_original ? 1 : 0);
-  if (gf_isom_get_track_count(movie) != expected_tracks ||
+  if (gf_isom_get_track_count(movie) != retained + added ||
       gf_isom_get_sample_count(movie, 1) != pictures) {
     e = GF_ISOM_INVALID_FILE;
     goto done;
@@ -577,13 +677,13 @@ API int remux_replace_audio(const Input *in, const char *video,
     }
   }
   if (has_original)
-    e = verify(movie, in, tags[in->kind], pictures);
+    e = verify(movie, in, tags[in->kind], pictures, retained);
 done:
   if (movie)
     gf_isom_delete(movie);
   if (io)
     gf_fileio_del(io);
-  if (e && capacity) {
+  if (e && capacity && !error[0]) {
     snprintf(error, capacity, "%s: %s", step, gf_error_to_string(e));
     error[capacity - 1] = 0;
   }
