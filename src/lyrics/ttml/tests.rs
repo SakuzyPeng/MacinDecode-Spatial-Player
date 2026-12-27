@@ -6,6 +6,15 @@ fn lyric(body: &str) -> LyricsDocument {
 }
 
 #[test]
+fn manual_example_highlights_the_second_span_at_950_ms() {
+    let doc = LyricsDocument::parse(include_bytes!("../../../docs/examples/cues.ttml")).unwrap();
+    let line = &doc.lines[doc.at(500).unwrap()];
+    assert_eq!(line.spans[1].start, 950);
+    assert_eq!(line.translation, "The camera turns right.");
+    assert_eq!(doc.at(3072), None);
+}
+
+#[test]
 fn apple_word_clocks_are_absolute_even_in_a_timed_verse() {
     let text = r#"<?xml version="1.0" encoding="UTF-8"?>
     <tt xmlns="http://www.w3.org/ns/ttml"

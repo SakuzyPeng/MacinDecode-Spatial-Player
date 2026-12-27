@@ -645,10 +645,10 @@ Open **Lyrics → Source**. The player uses the first available source in this o
 
 1. A local file chosen with **Link lyrics…** for this track. **Unlink** restores automatic lookup.
 2. Embedded MP4 lyrics.
-3. A matching `.lrc`, `.lrcx` or `.txt` file beside the audio.
+3. A matching `.lrc`, `.lrcx`, `.ttml` or `.txt` file beside the audio, in that order.
 4. A matching file in the directory chosen with **Lyrics folder…**.
 
-Drop one `.lrc`, `.lrcx` or `.txt` file on the stage or the source card to link it to the playing
+Drop one of these files on the stage or the source card to link it to the playing
 track. If the link fails, the player warns you and resumes automatic lookup. **Reveal** locates
 the active file, or the media file for embedded lyrics. Click **Reload** after editing a file.
 
@@ -661,6 +661,12 @@ or angle brackets for words, same-time translations and LyricsX translation rows
 Lines without word timing light up together. Browse plain text with **Line** at the bottom of the lyrics panel,
 scroll over **Wall** or **Page**, or hold Alt or Option while scrolling over the object scene.
 Plain text stays on the selected line.
+
+The player reads [TTML files](examples/cues.ttml) and TTML in embedded MP4 lyric text.
+Use one `p` per line and timed `span` elements for words or syllables. In the example, the second line starts
+at 0.5 seconds and its second span starts highlighting 450 ms later. Use `s` or `ms` for relative times.
+Apple-style lyric clocks use absolute track time. Translations and romanization share the secondary line.
+Playback and video export use the player's layout, highlight one lead line at a time and ignore TTML styling and regions.
 
 ### Type and motion
 
