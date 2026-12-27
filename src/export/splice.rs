@@ -79,6 +79,18 @@ fn parse_fmt_chunk(
                 path.display()
             ));
         }
+        let extension = read_u16(&buf[16..18]);
+        if extension < 22 || 18 + u64::from(extension) > size {
+            return Err(format!(
+                "{}: invalid WAVE_FORMAT_EXTENSIBLE extension size {extension}",
+                path.display()
+            ));
+        }
+        // Only the standard WAVE subtype GUID embeds a format tag in the
+        // low 16 bits. Check the remaining bytes in little-endian file order.
+        if buf[26..40] != [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71] {
+            return Err(format!("{}: unsupported WAV subtype GUID", path.display()));
+        }
         tag = read_u16(&buf[24..26]);
     }
     let sample_fmt = match (tag, bits) {
@@ -177,6 +189,12 @@ pub(crate) fn probe_wav(path: &Path) -> Result<WavInfo, String> {
     if data_offset.saturating_add(data_bytes) > file_len {
         return Err(format!(
             "{}: WAV data chunk extends past end of file",
+            path.display()
+        ));
+    }
+    if !data_bytes.is_multiple_of(u64::from(expected_align)) {
+        return Err(format!(
+            "{}: WAV data chunk ends in a partial stereo frame ({data_bytes} bytes, block align {expected_align})",
             path.display()
         ));
     }
@@ -449,6 +467,53 @@ mod tests {
         for [l, r] in frames {
             f.write_all(&l.to_le_bytes()[..3]).unwrap();
             f.write_all(&r.to_le_bytes()[..3]).unwrap();
+        }
+    }
+
+    #[test]
+    fn probe_rejects_an_incomplete_stereo_frame_even_inside_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("partial.wav");
+        write_wav_f32(&wav, 48_000, 2, &[0.5, -0.5, 0.25]);
+        assert!(
+            probe_wav(&wav)
+                .unwrap_err()
+                .contains("partial stereo frame")
+        );
+    }
+
+    #[test]
+    fn extensible_wav_requires_the_full_pcm_or_float_guid_and_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("extensible.wav");
+        write_wav_f32(&wav, 48_000, 2, &[0.5, -0.5]);
+        let mut bytes = std::fs::read(&wav).unwrap();
+        bytes[16..20].copy_from_slice(&40u32.to_le_bytes());
+        bytes[20..22].copy_from_slice(&0xfffeu16.to_le_bytes());
+        bytes.splice(
+            36..36,
+            [
+                22, 0, 32, 0, 3, 0, 0, 0, // cbSize, valid bits, left and right
+                3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+            ],
+        );
+        let riff_size = u32::try_from(bytes.len() - 8).unwrap();
+        bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
+        let probe = |data: &[u8]| {
+            std::fs::write(&wav, data).unwrap();
+            probe_wav(&wav)
+        };
+        assert_eq!(probe(&bytes).unwrap().format, SampleFormat::Float32);
+        bytes[44] = 1;
+        assert_eq!(probe(&bytes).unwrap().format, SampleFormat::Pcm32);
+        for index in [46, 59] {
+            bytes[index] ^= 1;
+            assert!(probe(&bytes).unwrap_err().contains("subtype GUID"));
+            bytes[index] ^= 1;
+        }
+        for size in [21, 23] {
+            bytes[36] = size;
+            assert!(probe(&bytes).unwrap_err().contains("extension size"));
         }
     }
 
