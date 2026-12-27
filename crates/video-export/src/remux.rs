@@ -288,6 +288,7 @@ pub fn mux<'a>(
 
 /// Keep track 1 video from `video` untouched while replacing all audio tracks
 /// with an optional encoded binaural MP4/MOV and/or an original spatial track.
+/// The output must be a new path. Publish it only after verification.
 pub fn replace_audio<'a>(
     video: &Path,
     binaural: Option<&Path>,
@@ -295,9 +296,35 @@ pub fn replace_audio<'a>(
     original: Option<(Source<'a>, Layout)>,
     stop: &'a AtomicBool,
 ) -> Result<(), String> {
-    if video == output || binaural == Some(output) {
-        return Err("Invalid audio-replace request".into());
+    // Reject every occupied name, including dangling symlinks and hard links
+    // to any input. Never hand GPAC a caller-supplied destination to truncate.
+    match output.symlink_metadata() {
+        Ok(_) => return Err(format!("Output already exists: {}", output.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Check {}: {e}", output.display())),
     }
+    let parent = output
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let scratch = tempfile::Builder::new()
+        .prefix(".remux-")
+        .tempfile_in(parent)
+        .map_err(|e| format!("Create remux scratch file: {e}"))?
+        .into_temp_path();
+    write_replacement(video, binaural, &scratch, original, stop)?;
+    scratch
+        .persist_noclobber(output)
+        .map_err(|e| format!("Save {}: {e}", output.display()))
+}
+
+fn write_replacement<'a>(
+    video: &Path,
+    binaural: Option<&Path>,
+    output: &Path,
+    original: Option<(Source<'a>, Layout)>,
+    stop: &'a AtomicBool,
+) -> Result<(), String> {
     if let Some((_, layout)) = &original
         && (layout.rate == 0 || layout.frames == 0 || layout.dual != binaural.is_some())
     {

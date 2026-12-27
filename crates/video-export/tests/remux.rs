@@ -329,6 +329,41 @@ fn track_order_and_defaults_preserve_video_rpu_and_both_audio_payloads() {
 }
 
 #[test]
+fn replacement_never_truncates_inputs_or_publishes_a_partial_file() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let src = root.join("source.mov");
+    video(&src, Audio::Alac, true, false, 1600);
+    let before = fs::read(&src).unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    let link = root.join("hardlink.mov");
+    fs::hard_link(&src, &link).unwrap();
+    let check = |dest: &Path| {
+        let err =
+            remux::replace_audio(&src, None, dest, None, &AtomicBool::new(false)).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(fs::read(&src).unwrap(), before);
+    };
+    check(&src);
+    check(&root.join("sub/../source.mov"));
+    check(&link);
+    #[cfg(unix)]
+    {
+        let alias = root.join("alias.mov");
+        std::os::unix::fs::symlink(&src, &alias).unwrap();
+        check(&alias);
+    }
+    let out = root.join("new.mov");
+    let count = fs::read_dir(root).unwrap().count();
+    // A video is not a valid audio-only source. Fail after opening the movie.
+    assert!(remux::replace_audio(&src, Some(&src), &out, None, &AtomicBool::new(false)).is_err());
+    assert!(!out.exists());
+    assert_eq!(fs::read(&src).unwrap(), before);
+    assert_eq!(fs::read_dir(root).unwrap().count(), count);
+}
+
+#[test]
 fn replace_audio_swaps_tracks_and_keeps_mov_video_verbatim() {
     let dir = tempfile::tempdir().unwrap();
     let video_src = dir.path().join("source.mov");

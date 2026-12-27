@@ -661,11 +661,8 @@ pub fn remux_audio(
     };
     offline::check_cancel(stop)?;
     progress("Muxing replaced audio", total, Instant::now());
-    let result = tempfile::Builder::new()
-        .suffix(suffix)
-        .tempfile_in(mux_dir.path())
-        .map_err(|e| e.to_string())?
-        .into_temp_path();
+    let result = tempfile::TempPath::try_from_path(mux_dir.path().join(format!("result{suffix}")))
+        .map_err(|e| e.to_string())?;
     let media = match &job.source {
         PlaybackSource::Media(media) => Some(media),
         PlaybackSource::Demo => None,
