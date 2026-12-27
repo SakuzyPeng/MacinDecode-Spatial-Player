@@ -725,44 +725,46 @@ impl Camera {
         self
     }
 
-    /// Solve the minimum `ortho_height` so every `(camera, aspect, bounds)`
-    /// sample fits inside `[-1 / margin, 1 / margin]` in NDC. Iterating
-    /// converges tightly under perspective projection as well as orthographic.
+    /// Zoom multiplier needed by this exterior view. In both projections the
+    /// eye stays fixed and NDC x and y scale inversely with the target height.
+    #[cfg(all(video_export, feature = "master-export"))]
+    pub(crate) fn fit_scale(
+        &self,
+        aspect: f32,
+        (low, high): ([f32; 3], [f32; 3]),
+        margin: f32,
+    ) -> f32 {
+        let matrix = self.view_projection(aspect);
+        let mut extent = 0.0_f32;
+        for corner in 0..8 {
+            let point = std::array::from_fn(|axis| {
+                if corner & (1 << axis) == 0 {
+                    low[axis]
+                } else {
+                    high[axis]
+                }
+            });
+            let [x, y, _] = transform(matrix, point);
+            extent = extent.max(x.abs().max(y.abs()));
+        }
+        if extent.is_finite() && extent > 1e-4 {
+            extent * margin
+        } else {
+            1.
+        }
+    }
+
+    /// A single absolute height for a segment with no authored zoom.
     #[cfg(all(video_export, feature = "master-export"))]
     pub(crate) fn fit_views(samples: &[FitSample], initial_height: f32, margin: f32) -> f32 {
-        let mut height = initial_height.clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
-        if samples.is_empty() {
-            return height;
-        }
-        for _ in 0..4 {
-            let mut extent = 0.0_f32;
-            for &(mut camera, aspect, (low, high)) in samples {
-                camera.ortho_height = height;
-                let matrix = camera.view_projection(aspect);
-                for corner in 0..8 {
-                    let point = std::array::from_fn(|axis| {
-                        if corner & (1 << axis) == 0 {
-                            low[axis]
-                        } else {
-                            high[axis]
-                        }
-                    });
-                    let [x, y, _] = transform(matrix, point);
-                    extent = extent.max(x.abs().max(y.abs()));
-                }
-            }
-            if !extent.is_finite() || extent <= 1e-4 {
-                break;
-            }
-            let next = (height * extent * margin)
-                .clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT);
-            if (next - height).abs() <= 1e-4 {
-                height = next;
-                break;
-            }
-            height = next;
-        }
-        height
+        samples
+            .iter()
+            .map(|&(camera, aspect, bounds)| {
+                camera.ortho_height * camera.fit_scale(aspect, bounds, margin)
+            })
+            .reduce(f32::max)
+            .unwrap_or(initial_height)
+            .clamp(params::MIN_ORTHO_HEIGHT, params::MAX_ORTHO_HEIGHT)
     }
 
     /// Zoom by a scroll delta. Multiplicative so each notch feels the same at

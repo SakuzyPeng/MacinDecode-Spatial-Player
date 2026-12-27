@@ -794,6 +794,42 @@ fn normalized_project_cache_and_rescan_follow_the_same_head_track() {
     assert!(max < 1e-6, "cache and rescan differ by {max}");
 }
 
+fn square_path(events: Value, mode: &str, projection: &str) -> camera::CameraPath {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut doc = example(tmp.path());
+    doc["timeline"] = events;
+    doc["video"] = json!({"size":[1080, 1080]});
+    doc["scene"] = json!({
+        "room": false, "meters": false, "auto_fit": mode, "projection": projection
+    });
+    let job = read(tmp.path(), &doc).unwrap();
+    let scene = scene::ScenePath::compile(&job, 48_000, &crate::lyrics::Assets::default()).unwrap();
+    camera::CameraPath::compile(&job, 48_000, 4 * 48_000, None, &scene).unwrap()
+}
+
+#[test]
+fn global_fit_covers_the_tightest_shot_and_preserves_relative_zoom() {
+    use eframe::egui::{Rect, pos2};
+    let viewport = Rect::from_min_max(pos2(-1., -1.), pos2(1., 1.));
+    for projection in ["orthographic", "perspective"] {
+        let path = square_path(
+            json!([
+                {"at":"00:00","camera":{"view":"back","height":3.0}},
+                {"at":"00:01","camera":{"height":1.5,"duration":2,"easing":"linear"}}
+            ]),
+            "global",
+            projection,
+        );
+        let tight = path.value(3 * 48_000);
+        let edge = tight.project([1., 0., 1.], viewport).x;
+        assert!((edge - 1. / 1.05).abs() < 1e-5, "{projection}: {edge}");
+        for (time, ratio) in [(0, 2.), (2, 1.5)] {
+            let height = path.value(time * 48_000).ortho_height();
+            assert!((height / tight.ortho_height() - ratio).abs() < 1e-5);
+        }
+    }
+}
+
 #[test]
 fn per_cue_auto_fit_adapts_to_elevation_room_and_subtitles() {
     let temp = tempfile::tempdir().unwrap();

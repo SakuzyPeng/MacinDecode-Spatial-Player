@@ -513,23 +513,20 @@ impl CameraPath {
             .cues
             .iter()
             .filter_map(|cue| cue.camera.map(|_| cue.at.sample(self.rate)));
-        let samples: Vec<_> = uniform
+        // Preserve the zoom curve by measuring each shot at its own height.
+        // One multiplier must accommodate even the tightest shot.
+        self.scale = uniform
             .chain(changes)
             .map(|at| at.min(last))
             .filter(|&at| self.enter.value(at) < 0.999)
             .map(|at| {
-                (
-                    self.value(at).exterior(),
+                self.value(at).exterior().fit_scale(
                     scene.scene_aspect(at, stage_aspect),
                     bounds_at(at, room, scene),
+                    margin,
                 )
             })
-            .collect();
-        if samples.is_empty() {
-            return;
-        }
-        let fitted = Camera::fit_views(&samples, self.base.ortho_height(), margin);
-        self.scale = (fitted / self.base.ortho_height()).max(1.0);
+            .fold(1., f32::max);
     }
 
     #[allow(
