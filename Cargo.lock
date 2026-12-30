@@ -2523,13 +2523,13 @@ source = "git+https://github.com/SakuzyPeng/MacinFormat-ADM-Core?rev=158b1760e22
 
 [[package]]
 name = "macindecode-ac4-bitstream"
-version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=09199847d32f754917f538a57d70c0128a928e5b#09199847d32f754917f538a57d70c0128a928e5b"
+version = "0.3.0"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=adc69b032d9aa9d6f19b96d3564e6d7df4288c7c#adc69b032d9aa9d6f19b96d3564e6d7df4288c7c"
 
 [[package]]
 name = "macindecode-ac4-decode"
-version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=09199847d32f754917f538a57d70c0128a928e5b#09199847d32f754917f538a57d70c0128a928e5b"
+version = "0.3.0"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=adc69b032d9aa9d6f19b96d3564e6d7df4288c7c#adc69b032d9aa9d6f19b96d3564e6d7df4288c7c"
 dependencies = [
  "libm",
  "macindecode-ac4-bitstream",
@@ -2537,8 +2537,8 @@ dependencies = [
 
 [[package]]
 name = "macindecode-ac4-inspect"
-version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=09199847d32f754917f538a57d70c0128a928e5b#09199847d32f754917f538a57d70c0128a928e5b"
+version = "0.3.0"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=adc69b032d9aa9d6f19b96d3564e6d7df4288c7c#adc69b032d9aa9d6f19b96d3564e6d7df4288c7c"
 dependencies = [
  "macindecode-ac4-bitstream",
  "macindecode-ac4-metadata",
@@ -2549,8 +2549,8 @@ dependencies = [
 
 [[package]]
 name = "macindecode-ac4-metadata"
-version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=09199847d32f754917f538a57d70c0128a928e5b#09199847d32f754917f538a57d70c0128a928e5b"
+version = "0.3.0"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=adc69b032d9aa9d6f19b96d3564e6d7df4288c7c#adc69b032d9aa9d6f19b96d3564e6d7df4288c7c"
 dependencies = [
  "macindecode-ac4-bitstream",
  "macindecode-ac4-decode",
@@ -2558,16 +2558,16 @@ dependencies = [
 
 [[package]]
 name = "macindecode-ac4-mp4"
-version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=09199847d32f754917f538a57d70c0128a928e5b#09199847d32f754917f538a57d70c0128a928e5b"
+version = "0.3.0"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=adc69b032d9aa9d6f19b96d3564e6d7df4288c7c#adc69b032d9aa9d6f19b96d3564e6d7df4288c7c"
 dependencies = [
  "macindecode-ac4-bitstream",
 ]
 
 [[package]]
 name = "macindecode-ac4-scene"
-version = "0.2.0"
-source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=09199847d32f754917f538a57d70c0128a928e5b#09199847d32f754917f538a57d70c0128a928e5b"
+version = "0.3.0"
+source = "git+https://github.com/SakuzyPeng/MacinDecode-AC4-Core.git?rev=adc69b032d9aa9d6f19b96d3564e6d7df4288c7c#adc69b032d9aa9d6f19b96d3564e6d7df4288c7c"
 dependencies = [
  "macindecode-ac4-bitstream",
  "macindecode-ac4-decode",
