@@ -35,7 +35,7 @@ impl BuiltinSofa {
             .file
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if file.is_none() {
+        if file.as_ref().is_none_or(|path| !path.is_file()) {
             *file = Some(
                 Self::unpack()
                     .map_err(|e| format!("Cannot unpack the built-in SADIE II D1 SOFA: {e}"))?,
@@ -50,10 +50,12 @@ impl BuiltinSofa {
     }
 
     fn unpack() -> io::Result<TempPath> {
-        let mut file = tempfile::Builder::new()
-            .prefix("macindecode-sadie-d1-")
-            .suffix(".sofa")
-            .tempfile()?;
+        let mut file = super::staging::create(|root| {
+            tempfile::Builder::new()
+                .prefix("macindecode-sadie-d1-")
+                .suffix(".sofa")
+                .tempfile_in(root)
+        })?;
         io::copy(&mut GzDecoder::new(D1), &mut file)?;
         Ok(file.into_temp_path())
     }

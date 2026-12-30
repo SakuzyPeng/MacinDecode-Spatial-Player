@@ -78,7 +78,9 @@ C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也
 包括 22.2 的两个独立低音箱滤波器。
 在自动坐标映射下，APAC 22.2 的两个 LFE 按各自输入电平送入这两个滤波器。单低音总线仍按有信号的输入路数归一化。
 SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz SOFA，含 8,802 个测量方向，每耳 256 个采样点。
-程序嵌入无损压缩的官方 SOFA，首次使用时解压一次，播放期间复用同一路径。自选房间保留自己的 HRIR 绑定，个人 SOFA 或 HRIR 可覆盖默认值。
+程序嵌入无损压缩的官方 SOFA，首次使用时解压，后续会话复用同一路径。临时文件被清理后，下次使用时重新解压。
+内置 SOFA、内置房间和调整电平后的房间清单优先使用进程的临时目录。如果该目录已被清理或不可写，渲染器会在 macOS 的 `/tmp` 或 Windows 的 `%LOCALAPPDATA%\Temp` 重试创建临时文件或目录。
+自选房间保留自己的 HRIR 绑定，个人 SOFA 或 HRIR 可覆盖默认值。用户指定的资源缺失时仍会报错。
 
 房间信息卡（`room_package.rs`）读取 `mradm.room` v1/v2 清单的明文几何字段（`dimensions`、`listener`、
 `reference_distance`、`minimum_distance`、`boundary_clearance`），按路径缓存，重新选择同一房间包即重读；

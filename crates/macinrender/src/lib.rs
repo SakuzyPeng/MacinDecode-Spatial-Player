@@ -35,6 +35,7 @@ mod room_levels;
 #[cfg(all(test, native_macinrender))]
 mod room_tests;
 mod speaker_array;
+mod staging;
 #[cfg(native_macinrender)]
 pub use speaker_array::SpeakerMix;
 pub use speaker_array::{ArraySpeaker, SpeakerArray};
