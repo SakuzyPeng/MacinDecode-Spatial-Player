@@ -18,15 +18,15 @@ sha2 = "0.10"
 # the C ABI, and its `mradm-islands-sys` dependency builds the C/C++ islands and
 # codecs through CMake. Linking the rlib keeps one std under ThinLTO. Keep the
 # revision aligned with the workspace `[patch.crates-io]`.
-mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
+mradm-capi = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "4ac7b8c7bae8a65929b323449ced14597ae56825" }
 # Authenticate the original room and its arrays when preparing a playback variant.
-mradm-dsp = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d", default-features = false }
+mradm-dsp = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "4ac7b8c7bae8a65929b323449ced14597ae56825", default-features = false }
 # Its live Triple Balance stage, which mixes objects to a room's virtual speakers.
-mradm-render = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
+mradm-render = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "4ac7b8c7bae8a65929b323449ced14597ae56825" }
 # The room renderer's own nominal input-speaker catalogue, used by its scene view.
-mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
+mradm-scene = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "4ac7b8c7bae8a65929b323449ced14597ae56825" }
 # Named directly only for its `links` metadata: the islands' link manifest.
-mradm-islands-sys = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "cbcbbc268c17f789a97f434f38d17e158b68185d" }
+mradm-islands-sys = { git = "https://github.com/SakuzyPeng/MacinRender-ADM-Core.git", rev = "4ac7b8c7bae8a65929b323449ced14597ae56825" }
 
 [build-dependencies]
 cc = "1"
