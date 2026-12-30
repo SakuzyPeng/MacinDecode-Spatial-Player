@@ -2181,17 +2181,21 @@ fn a_room_hrir_picker_applies_to_the_selected_room() {
     settings.binaural_renderer = BinauralRenderer::Room;
     app.output.install_settings(settings.clone());
 
-    let path =
-        Path::new(env!("MACINRENDER_CORE_SOURCE")).join("tests/fixtures/room/synthetic/hrir.json");
-    settings.room_hrir = path.to_str().unwrap().into();
-    app.room_picker = Some(RoomPicker {
-        package: RoomPackage::Hrir,
-        future: Box::pin(async move { Some(path) }),
-    });
-    until(&mut app, &context, |app| {
-        app.room_picker.is_none() && !app.rooms.busy()
-    });
-    assert_eq!(app.output.settings(), &settings);
+    let fixtures = Path::new(env!("MACINRENDER_CORE_SOURCE")).join("tests/fixtures");
+    for name in ["room/synthetic/hrir.json", "sofa/distance/multi.sofa"] {
+        let path = fixtures.join(name);
+        settings.room_hrir = path.to_str().unwrap().into();
+        app.room_picker = Some(RoomPicker {
+            package: RoomPackage::Hrir,
+            future: Box::pin(async move { Some(path) }),
+        });
+        until(&mut app, &context, |app| {
+            app.room_picker.is_none() && !app.rooms.busy()
+        });
+        assert_eq!(app.output.settings(), &settings);
+    }
+    macindecode_macinrender::probe_player_renderer(&app.output.settings().renderer(), 48_000)
+        .unwrap();
 }
 
 #[cfg(macinrender_output)]

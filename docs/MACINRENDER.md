@@ -68,10 +68,10 @@ Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` �
 默认绑定）、`room_scale`（`automatic` / `fixed`，缺省自动）和 `room_metres_per_unit`（固定比例的值，
 0.01–100，默认 1.5；加载时钳入范围，非有限值回到默认；自动时保留，改回固定即恢复），对应上游
 C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也是上游默认），以听者为原点，
-各轴正负 1 分别映射到该方向墙面减去 `boundary_clearance`（见上游 `ROOM_COORDINATE_MAPPING.md`）。房间包和单独选择的多距离 HRIR 集合在后台复制到 `rooms/` 的独立子目录。渲染器从托管索引加载各距离层。
+各轴正负 1 分别映射到该方向墙面减去 `boundary_clearance`（见上游 `ROOM_COORDINATE_MAPPING.md`）。房间包和通过 `distance_index.json` 选择的多距离 HRIR 集合在后台复制到 `rooms/` 的独立子目录。渲染器从托管索引加载各距离层。
 
-`room_hrir` 接受 SOFA 或已准备的 HRIR 清单：上游 `c03af5f` 起，`hrir_manifest` 为 SOFA 时由渲染器在
-创建会话时原生准备。
+`room_hrir` 也可直接指向 SOFA 文件或已准备的 HRIR 清单。渲染器在创建会话时按测量距离将单个 SOFA 分层，各层须覆盖相同的方向网格。
+多距离 SOFA 文件和按双精度计的完整 `Data.IR` 各限 1 GiB。单距离文件、单层数据和房间数组仍各限 256 MiB。
 
 内置房间取自 ADM Core 的 `resources/rooms/candidates/reference-v1-audition/48000`（MIT）。
 标称晚场预延迟为 30 ms，晚场发送比校正参考监听室低 9 dB。包内附带 7.1.4、9.1.6 和 22.2 的虚拟音箱校准，

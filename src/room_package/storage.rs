@@ -15,8 +15,9 @@ use crate::file_catalog::{check, copy_hash};
 pub const DIRECTORY: &str = "rooms";
 const MANIFEST: &str = "room.json";
 const DISTANCE_INDEX: &str = "distance_index.json";
-/// Core's upper bound for a room array or a SOFA file.
+/// Core's upper bound for a room array or one indexed SOFA layer.
 const MAX_ASSET_BYTES: u64 = 256 << 20;
+/// A collection can occupy a single SOFA file. Core checks the individual layers.
 const MAX_COLLECTION_BYTES: u64 = 1 << 30;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -198,7 +199,7 @@ impl Package {
         };
         let source = resource_path(root, &relative)?;
         if is_sofa(&source)? {
-            return self.unpinned(&relative, source, MAX_ASSET_BYTES, cancelled);
+            return self.unpinned(&relative, source, MAX_COLLECTION_BYTES, cancelled);
         }
         let text = manifest_text(&source)?;
         self.text(&relative, source, &text)?;
@@ -367,8 +368,8 @@ pub fn import(root: &Path, source: &Path, cancelled: &AtomicBool) -> Result<Path
     package.publish(root, source, MANIFEST, &geometry.id, cancelled, |_| Ok(()))
 }
 
-/// Returns the managed index for a distance collection. Single SOFA files
-/// and prepared HRIRs keep their existing direct selection behavior.
+/// Returns the managed index for a multi-file collection. Standalone SOFA
+/// files and prepared HRIRs are read from their original paths.
 pub fn import_hrir(
     root: &Path,
     source: &Path,
@@ -377,8 +378,8 @@ pub fn import_hrir(
 ) -> Result<Option<PathBuf>> {
     check(cancelled)?;
     let metadata = fs::symlink_metadata(source)?;
-    if !metadata.is_file() || metadata.len() > MAX_ASSET_BYTES {
-        return Err("Select a regular HRIR file of at most 256 MiB".into());
+    if !metadata.is_file() || metadata.len() > MAX_COLLECTION_BYTES {
+        return Err("Select a regular HRIR file of at most 1 GiB".into());
     }
     if is_sofa(source)? {
         validate(source)?;
