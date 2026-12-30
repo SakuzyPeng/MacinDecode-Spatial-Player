@@ -138,6 +138,22 @@ fn default_sofa_banks_keep_their_relative_layout_and_review() {
     assert_eq!(fs::read(bank.join("quality_report.json")).unwrap(), b"{}");
 }
 
+#[cfg(unix)] // Extending the file leaves a sparse hole, without reserving 1 GiB.
+#[test]
+fn a_single_sofa_can_reach_the_collection_limit_before_renderer_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("multi.sofa");
+    let mut file = File::create_new(&path).unwrap();
+    file.write_all(b"\x89HDF\r\n\x1a\n").unwrap();
+    let cancelled = AtomicBool::new(false);
+    file.set_len(1 << 30).unwrap();
+    let selected = import_hrir(dir.path(), &path, &cancelled, |_| Err("invalid FIR".into()));
+    assert_eq!(selected.unwrap_err().to_string(), "invalid FIR");
+    file.set_len((1 << 30) + 1).unwrap();
+    let oversized = import_hrir(dir.path(), &path, &cancelled, |_| panic!("oversized SOFA"));
+    assert!(oversized.unwrap_err().to_string().contains("1 GiB"));
+}
+
 #[test]
 fn collection_limits_are_checked_before_staging() {
     let source = tempfile::tempdir().unwrap();

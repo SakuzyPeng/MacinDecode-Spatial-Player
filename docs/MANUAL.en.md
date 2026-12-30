@@ -972,10 +972,11 @@ the **Room Renderer** page to reach the geometry and screen controls.
   to find it. You can move the original files after import. Importing the same package reuses its copy.
   Older selections still use their original paths until you import them. Select a managed `room.json`
   to switch rooms or use **Use built-in**, after the room's name, to return to the built-in room.
-- Click **Choose…** under **Room HRIR** and select the collection's `distance_index.json` to import multi-distance SOFA. The player copies the
-  index and its distance layers into a subfolder of `rooms/` in the background and uses the managed copy. Selecting the
-  same collection again reuses its copy. Reselect an existing external index to import it. Single SOFA files and prepared
-  `hrir.json` packages are read from the selected path. **Room default** restores the room's HRIR.
+- Click **Choose…** under **Room HRIR** to select a SOFA file or a prepared `hrir.json` package. The player reads these files from their original paths.
+  A multi-distance SOFA file can be up to 1 GiB. Each layer must cover the same measurement directions. A single-distance file can be up to 256 MiB.
+  If the layers are in separate files, select the collection's `distance_index.json`. The player copies the index and its layers into a subfolder of
+  `rooms/` in the background and uses the managed copy. Selecting the same collection again reuses its copy. Reselect an existing external index
+  to import it. **Room default** restores the room's HRIR.
   While SAF HRTF is playing, you can also change or clear the Room HRIR in **Room Renderer** before switching renderers.
 - **Early field** (the early reflections) and **Late field** each cover −30 to +6 dB relative to the room package.
   Early gain applies at each wall bounce (up to full reflection) and once to the spatial room's early scatter.
