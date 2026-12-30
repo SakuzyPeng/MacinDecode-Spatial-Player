@@ -43,9 +43,7 @@ pub(super) fn playback_manifest(
     let external = builtin.is_none();
     let dir = match builtin {
         Some(dir) => dir,
-        None => tempfile::Builder::new()
-            .prefix("macindecode-room-")
-            .tempdir()?,
+        None => super::staging::room_dir()?,
     };
     let bytes = bounded_read(&source, None, 1 << 20)?;
     // Core selects and authenticates the original arrays, including speaker calibration.

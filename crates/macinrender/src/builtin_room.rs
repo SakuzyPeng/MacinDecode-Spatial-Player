@@ -15,9 +15,7 @@ macro_rules! room_file {
 }
 
 pub(super) fn stage() -> io::Result<tempfile::TempDir> {
-    let directory = tempfile::Builder::new()
-        .prefix("macindecode-room-")
-        .tempdir()?;
+    let directory = super::staging::room_dir()?;
     let files: &[(&str, &[u8])] = &[
         room_file!("room.json"),
         room_file!("bands.f64"),
