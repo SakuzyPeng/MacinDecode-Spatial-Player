@@ -1404,7 +1404,7 @@ You can drag the timeline as soon as the duration appears. The player builds che
 ## E-AC-3 playback (experimental, third-party)
 
 Add or drop an MP4/M4A with E-AC-3, or a raw `.ec3` or `.eac3` file. E-AC-3 is decoded by a third-party
-decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/ae8edb718308513eb520af114bfccf0ee23f2597), not by this project's own Core, so the whole path is marked
+decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/7354e9c354b3032c59bb9d45c79bc035f19d639b), not by this project's own Core, so the whole path is marked
 **experimental**: wherever the decoder is named it reads `OpenJOC · Experimental third-party`. When an MP4
 also carries AC-4, the AC-4 track plays; an APAC track keeps the APAC route. Encrypted tracks are not supported.
 

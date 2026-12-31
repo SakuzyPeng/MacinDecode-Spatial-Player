@@ -12,8 +12,8 @@ object-pcm = []
 
 [dependencies]
 num-complex = "0.4"
-openjoc-bitio = { version = "0.23.0", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597" }
-openjoc-qmf = { version = "0.23.0", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "ae8edb718308513eb520af114bfccf0ee23f2597" }
+openjoc-bitio = { version = "0.23.0", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "7354e9c354b3032c59bb9d45c79bc035f19d639b" }
+openjoc-qmf = { version = "0.23.0", git = "https://github.com/SakuzyPeng/OpenJOC.git", rev = "7354e9c354b3032c59bb9d45c79bc035f19d639b" }
 serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
