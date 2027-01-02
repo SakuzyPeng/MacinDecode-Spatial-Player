@@ -1,9 +1,9 @@
-## 侧栏的位流卡片和“位流详情”窗口（src/bitstream_ui.rs）。
+## 侧栏的码流卡片和“码流详情”窗口（src/bitstream_ui.rs）。
 ## 详情表里的字段名是 ETSI / 容器术语，保持英文。
 
-bitstream-window-title = MacinDecode 位流详情
+bitstream-window-title = MacinDecode 码流详情
 bitstream-select-item = 选择一个播放列表项目
-bitstream-inspecting = 正在检查位流…
+bitstream-inspecting = 正在检查码流…
 bitstream-failed = 检查失败
 bitstream-retry = 重试
 bitstream-details = 详情…
@@ -57,7 +57,7 @@ bitstream-collapse-all = 全部折叠
 bitstream-expand-all = 全部展开
 bitstream-field-count = { $count } 个字段
 bitstream-hide-absent = 隐藏缺失项
-bitstream-no-match = 没有匹配的位流字段。
+bitstream-no-match = 没有匹配的码流字段。
 bitstream-column-field = 字段
 bitstream-column-value = 值
 bitstream-copy-value = 复制
