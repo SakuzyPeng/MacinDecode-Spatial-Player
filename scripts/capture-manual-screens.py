@@ -2,7 +2,8 @@
 """Take the manual's screenshots from the real player, in both languages.
 
 Linux only. It runs target/debug/macindecode-spatial-player on a virtual
-display and drives it with the pointer and the keyboard. Needs Xvfb, xdotool,
+display and drives it with the pointer and the keyboard. Needs Xvfb with
+`-displayfd` support, xdotool,
 ImageMagick's `import`, ffmpeg with its E-AC-3 encoder, Pillow and a Vulkan
 driver; Mesa's software one (mesa-vulkan-drivers) will do:
 
@@ -25,7 +26,7 @@ import argparse
 import io
 import json
 import os
-import signal
+import select
 import sqlite3
 import subprocess
 import tempfile
@@ -185,17 +186,31 @@ def library(folder, language):
                     "</div></body></tt>", encoding="utf-8")
 
 
+def stop(process):
+    process.terminate()
+    try:
+        process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 class Player:
     """One run of the player in a window that fills the display."""
 
     def __init__(self, display, data):
         self.environment = dict(os.environ, DISPLAY=display, LANG="C.UTF-8",
                                 WINIT_X11_SCALE_FACTOR=str(SCALE), WGPU_BACKEND="vulkan")
+        # winit prefers Wayland even when DISPLAY points to our Xvfb.
+        for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET"):
+            self.environment.pop(name, None)
         software = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
         if software.is_file():
             self.environment.setdefault("VK_ICD_FILENAMES", str(software))
         self.process = subprocess.Popen([PLAYER, "--data-dir", data], env=self.environment,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def place_window(self):
         for _ in range(120):
             found = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid",
                                     str(self.process.pid)], env=self.environment,
@@ -204,10 +219,10 @@ class Player:
                 break
             time.sleep(.5)
         if not found:
-            self.process.kill()
             raise RuntimeError(f"The player opened no window (exit {self.process.poll()})")
-        self.tool("windowmove", found[0], 0, 0, "windowsize", found[0], WIDTH * SCALE, HEIGHT * SCALE)
-        self.tool("windowfocus", found[0])
+        self.window = found[0]
+        self.tool("windowmove", self.window, 0, 0, "windowsize", self.window, WIDTH * SCALE, HEIGHT * SCALE)
+        self.tool("windowfocus", self.window)
         time.sleep(3)
 
     def tool(self, *arguments):
@@ -227,27 +242,27 @@ class Player:
         """The window, with the pointer parked where it points at nothing."""
         self.tool("mousemove", x * SCALE, y * SCALE)
         time.sleep(1.2)
-        png = subprocess.run(["import", "-window", "root", "png:-"], env=self.environment,
+        png = subprocess.run(["import", "-window", self.window, "png:-"], env=self.environment,
                              capture_output=True, check=True).stdout
         return Image.open(io.BytesIO(png)).convert("RGB")
 
-    def close(self):
-        self.process.send_signal(signal.SIGTERM)
-        self.process.wait(20)
-
 
 @contextmanager
-def screen(number):
-    display = f":{number}"
-    server = subprocess.Popen(["Xvfb", display, "-screen", "0",
-                               f"{WIDTH * SCALE}x{HEIGHT * SCALE}x24"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1)
-    try:
-        yield display
-    finally:
-        server.terminate()
-        server.wait()
+def screen():
+    """Let Xvfb reserve a free display and report its number when ready."""
+    command = ["Xvfb", "-displayfd", "1", "-nolisten", "tcp", "-screen", "0",
+               f"{WIDTH * SCALE}x{HEIGHT * SCALE}x24"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as server:
+        try:
+            if not select.select([server.stdout], [], [], 15)[0]:
+                raise RuntimeError("Timed out waiting for Xvfb")
+            # Xvfb writes one decimal number and a newline to the pipe.
+            reply = server.stdout.read1(32)
+            if not reply.endswith(b"\n") or not reply[:-1].isdigit() or server.poll() is not None:
+                raise RuntimeError("Xvfb did not start a private display")
+            yield f":{int(reply)}"
+        finally:
+            stop(server)
 
 
 @contextmanager
@@ -265,9 +280,10 @@ def player(display, data, **preferences):
         settings.write_text(json.dumps(document), encoding="utf-8")
     running = Player(display, data)
     try:
+        running.place_window()
         yield running
     finally:
-        running.close()
+        stop(running.process)
 
 
 def capture(language, display, work, wanted):
@@ -362,7 +378,7 @@ if __name__ == "__main__":
         if arguments.language and name not in arguments.language:
             continue
         lyrics = {}
-        with tempfile.TemporaryDirectory() as folder, screen(81 + index) as shown:
+        with tempfile.TemporaryDirectory() as folder, screen() as shown:
             for key, picture in capture(index, shown, Path(folder),
                                         arguments.only or ("pages", "listener", "lyrics")):
                 if arguments.raw:
