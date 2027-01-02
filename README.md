@@ -8,7 +8,7 @@
 本项目原名 **MacinDecode AC-4 Player**；支持 APAC 之后不再只播 AC-4，因此改名。旧版的播放列表和设置会在
 第一次启动时自动带过来，见[从旧版升级](#从-macindecode-ac-4-player-升级)。
 
-![空间视图示意：橙色音频对象围绕听者盘旋，留下渐淡的位置轨迹。](assets/readme/spatial-orbit.svg)
+![空间视图示意：橙色音频对象围绕听者盘旋，留下渐淡的位置轨迹。](assets/readme/spatial-orbit.zh.svg)
 
 > 它不是通用音乐播放器：处理 AC-4 / APAC / E-AC-3 的 `.m4a`、`.mp4`，裸 `.ac4`、`.ec3`、`.eac3` 和 APAC `.caf`，不播放 MP3、AAC、FLAC。
 
@@ -100,7 +100,7 @@ Windows 更新时直接运行新的 MSI 即可，无需先卸载；相同版本�
 
 在 **设置** 页里切换。选错了也不要紧——切换是热生效的，不会中断当前这首歌的解码。
 
-![三条播放链路：Windows 对象直通把动态对象交给系统空间声音；系统空间音频先渲染成多声道床再交给系统；软件双耳在播放器内部完成 HRTF、耳机补偿和限幅，最后才输出两声道。](assets/readme/playback-paths.svg)
+![三条播放链路：Windows 对象直通把动态对象交给系统空间声音；系统空间音频先渲染成多声道床再交给系统；软件双耳在播放器内部完成 HRTF、耳机补偿和限幅，最后才输出两声道。](assets/readme/playback-paths.zh.svg)
 
 | 模式 | 可用平台 | 说明 |
 | --- | --- | --- |

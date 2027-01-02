@@ -1,4 +1,4 @@
-"""Regression checks for diagram text ownership and browser discovery.
+"""Regression checks for diagram text ownership, translation and browser discovery.
 
 Node runs the actual DOM probe against measured text fixtures; no browser or
 display is needed. Font measurement itself remains the browser's job.
@@ -153,6 +153,33 @@ class BrowserDiscoveryTests(unittest.TestCase):
                 patch.object(checker.subprocess, "run", side_effect=AssertionError("no external which")):
             with self.assertRaisesRegex(SystemExit, "--browser PATH"):
                 checker.chrome()
+
+
+class TranslationTests(unittest.TestCase):
+    """Every picture exists in both languages and no Chinese label is left over."""
+
+    def test_every_label_has_a_translation_and_every_translation_is_used(self):
+        spec = importlib.util.spec_from_file_location(
+            "readme_diagrams", Path(__file__).with_name("generate-readme-diagrams.py"))
+        diagrams = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(diagrams)
+        words, used = diagrams.words, set()
+        lookup = words.label
+
+        def record(english):
+            used.add(english)
+            return lookup(english)
+
+        with words.speaking("zh"), patch.object(words, "label", side_effect=record):
+            pictures = {"spatial-orbit.svg": diagrams.scene.build()}
+            pictures.update(build() for build in diagrams.BUILDERS.values())
+        self.assertEqual(set(words.LABELS) - used, set())
+        for name, svg in pictures.items():
+            with self.subTest(picture=name):
+                self.assertIn('lang="zh-CN"', svg)
+                for language in words.LANGUAGES:
+                    path = checker.ROOT / "assets/readme" / words.filename(name, language)
+                    self.assertTrue(path.is_file(), path)
 
 
 class BrowserInvocationTests(unittest.TestCase):

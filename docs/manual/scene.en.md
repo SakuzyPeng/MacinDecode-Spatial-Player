@@ -55,7 +55,7 @@ evenly spaced marks, and the shorter the ramp the wider they spread.
 **But "crossed quickly" and "was never in between" are different things, and spacing alone cannot
 tell them apart.**
 
-![A travelled trail and a jumped one compared. On the left ten solid marks are evenly spaced, so the object crossed the room. On the right the marks bunch at each side, the two facing the gap are hollow outlines, a short arrow sits at the end it left, and nothing joins them.](../../assets/readme/trail-jumps.svg)
+![A travelled trail and a jumped one compared. On the left ten solid marks are evenly spaced, so the object crossed the room, and they grow and shrink with its level. On the right the marks bunch at each side, the two facing the gap are hollow outlines, a short arrow sits at the end it left, and nothing joins them.](../../assets/readme/trail-jumps.svg)
 
 When the metadata moves an object **instantly** — a position update whose ramp is zero frames — the
 player draws **both ends of that jump as hollow wire boxes**, 1.6 times the size of an ordinary mark

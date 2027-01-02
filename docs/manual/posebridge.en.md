@@ -151,7 +151,7 @@ elevation, with the horizon across the middle. Every cell holds the same share o
 every direction was read. A cell deepens with readings up to six and then stops: coverage is not progress, and no
 number on the page is a verdict on the sensor's calibration.
 
-![The magnetic coverage grid enlarged: twelve columns of heading from behind through left, forward and right to behind again, by four rows of elevation split at +30°, 0° and −30°. Read cells deepen with their readings up to six. The outlined empty cell is the target, the small square just left of it is the latest reading, and the page says Turn it to its left underneath.](../../assets/readme/magnetic-grid.svg)
+![The magnetic coverage grid enlarged: twelve columns of heading from behind through left, forward and right to behind again, by four rows of elevation split at +30°, 0° and −30°. Read cells deepen with their readings up to six. The outlined empty cell is the target, the small square just left of it is the latest reading, and underneath are the next motion, Turn it to its left, and the count of directions read.](../../assets/readme/magnetic-grid.svg)
 
 The grid is drawn in headset axes, so the page needs a right-handed mounting and will not open a session without one
 — a wrong mounting would turn every instruction around. **Check mounting** leads to the three motions

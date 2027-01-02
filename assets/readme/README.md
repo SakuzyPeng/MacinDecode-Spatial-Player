@@ -1,7 +1,7 @@
 # README artwork
 
-Eleven SVGs illustrate the Chinese and English READMEs and the
-[user manual](../../docs/MANUAL.md) in both languages: the animated
+Eleven pictures illustrate the Chinese and English READMEs and the
+[user manual](../../docs/MANUAL.md): the animated
 scene, nine static diagrams that annotate what the player draws, and one more
 animation for the single thing a still picture cannot show. All of them follow
 the palette and geometry in `src/theme.rs` and `src/scene3d/`.
@@ -9,6 +9,13 @@ the palette and geometry in `src/theme.rs` and `src/scene3d/`.
 Every one is self-contained: SVG geometry, local fragment references, and CSS
 only. Embed them as Markdown images; GitHub does not accept raw inline SVG
 markup in a README. No JavaScript, external fonts, or network assets are used.
+
+Each comes as `<name>.svg` in English and `<name>.zh.svg` in Chinese, from the
+same geometry. The generators write their labels in English and look the Chinese
+up in [`scripts/readme_diagrams_zh.py`](../../scripts/readme_diagrams_zh.py),
+which names controls as `i18n/zh-CN` does. A label missing there stops the
+build; a title or a description is looked up by the English title, so change its
+Chinese by hand when the English text changes.
 
 ## The scene
 
@@ -22,6 +29,10 @@ The four-second loop includes floor projections and forty position samples at
 objects move continuously between samples. Solid face colors fade toward the
 stage color before shading, with 45% color weight for the smaller floor marks.
 Object numbers use the same near-black ink as the player (`#332a1f`).
+Each footprint has the player's default two layers, a hairline ring at the gain
+and a filled core at the level. The two objects that orbit measure -30 dB, half
+way up the scale, which is where the player draws a trail mark at its plain
+size.
 Matching front and back layers let objects pass behind the listener.
 
 The orbit's steps are deliberately not evenly spaced in angle. A circle seen
@@ -48,8 +59,8 @@ that support CSS but do not run animations.
 | `playback-paths.svg` | Where the decoded objects go in each mode, and why HpTF exists in the binaural path alone |
 | `object-footprint.svg` | The floor mark's two readings — the gain ring and the level core — and the three cases they produce |
 | `silent-objects.svg` | What a persistently silent object loses, and the gain ring it keeps |
-| `meter-row.svg` | One meter bank row's four marks, and the bank they sit in |
-| `trail-jumps.svg` | What a trail's spacing says, and what the hollow marks add where the path is broken |
+| `meter-row.svg` | One meter bank row's four marks, and the bank they sit in: both units at the top, the LFE rows at the bottom |
+| `trail-jumps.svg` | What a trail's spacing, fade and mark size say, and what the hollow marks add where the path is broken |
 | `reference-frames.svg` | What scene-relative and head-locked each keep constant when the listener turns |
 | `projection-modes.svg` | Why the projection toggle exists: which footprints a straight-down orthographic view hides |
 | | Its cubes are boxes, not squares: perspective gives each corner its own reach, so an off-axis cube leans and its inward faces come into view, while orthographic shows the top face alone and covers the footprint exactly. Element numbers are the player's seven segments, laid on the top face. Its objects sit low in the room, and that is what makes the boxes legible: side faces are as tall as a cube is thick, while the gap to the footprint is as wide as the cube is high above the floor, so the two grow together as the camera comes in. High in the room that ratio is about a tenth and the side faces land under two pixels; low it is nearer a third, which buys a much closer camera at the same separation, and with the faces that size they carry `params::TONE_LEFT` and `TONE_RIGHT` unexaggerated — one shading rule across every picture. Nothing distorts from that — every point at one height shares one reach, so the floor grid stays square however near the camera comes, and orthographic is scaled at the floor so both panels draw one room at one size. |
@@ -130,7 +141,8 @@ either.
 geometry from `generate-readme-scene.py` rather than restating them, and
 transcribes the constants it annotates — the silence floor, the footprint
 scales, the nameplate dim, the silence hold, the peak hold — from
-`src/scene3d/params.rs` and `src/app.rs` into one block at the top, and the
+`src/scene3d/params.rs` and `src/app.rs` into one block at the top (the scale
+and the footprint it shares with the scene sit in the scene's script), and the
 Magnetic page's grid — its shape, the reading its fill stops at, its marker and
 its line colours — from `src/posebridge/coverage.rs` and
 `src/posebridge/ui/calibration.rs` into another beside it. Change one of those
@@ -180,7 +192,7 @@ Regression tests for panel ownership and browser discovery run without a browser
 python3 -m unittest discover -s scripts -p 'test_readme_text.py'
 ```
 
-`generate-readme-diagrams.py --only meter-row` rebuilds one diagram. Both
+`generate-readme-diagrams.py --only meter-row` rebuilds one diagram in both languages. Both
 generators invoke SVGO **4.0.0** through `npm exec`, using
 [`scripts/readme-svgo.config.mjs`](../../scripts/readme-svgo.config.mjs). The
 first invocation may download that tool. This is only needed to regenerate the
