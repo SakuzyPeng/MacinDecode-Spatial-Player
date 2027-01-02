@@ -59,7 +59,7 @@ telling you and what each setting does, see the [user manual](docs/MANUAL.en.md)
   [Exporting the object view](docs/manual/export.en.md).
 - **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one
   click, so you can tell a file problem from a device problem.
-- **Play the built-in demo.** Immersive AC-4 material is hard to come by. Click the **Built-in demo** tile on the
+- **Play the built-in demo.** Immersive AC-4 material is hard to come by. Play the built-in demo from the
   Albums page and there is something to watch and hear. It is [synthesised live](docs/manual/demo.en.md)
   and never passes through the decoder.
 - **Use it in English or Simplified Chinese.** The interface follows your system language until you
@@ -112,8 +112,8 @@ the checksum and build information attachments do not need to be installed. You 
 
 ## Five steps to your first playback
 
-1. Launch the app. No file to hand? Click the **Built-in demo** tile on the Albums page and
-   there is immediately something to look at and listen to.
+1. Launch the app. No file to hand? Click **Play the demo** on the Albums page and there is something to watch
+   and hear at once. Once the library has albums, the demo is the first tile on the wall.
 2. Click **Add folder…** on the Albums page to scan a folder into the library, or **Add files** on the
    Playlists page, or drag files onto the window.
 3. The navigation rail on the left switches between albums, songs, artists, playlists, search and favourites. In a
