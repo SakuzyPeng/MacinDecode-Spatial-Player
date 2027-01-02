@@ -984,9 +984,20 @@ impl Window {
         if self.editing_pan.is_none() {
             c.base_camera = Some(self.stage.camera.state());
         }
-        if self.playing || self.preview.is_some() || self.job.is_some() || self.probe.is_some() {
-            root.ctx()
-                .request_repaint_after(Duration::from_millis(if self.playing { 16 } else { 100 }));
+        if let Some(delay) = self.repaint_delay() {
+            root.ctx().request_repaint_after(delay);
+        }
+    }
+
+    fn repaint_delay(&self) -> Option<Duration> {
+        // Autoplay is requested before the duration is known. A failed probe
+        // leaves no preview to advance and no worker to poll.
+        if self.playing && self.total > 0 {
+            Some(Duration::from_millis(16))
+        } else if self.preview.is_some() || self.job.is_some() || self.probe.is_some() {
+            Some(Duration::from_millis(100))
+        } else {
+            None
         }
     }
 
@@ -1298,6 +1309,17 @@ mod tests {
             probe: None,
             probe_stop: Arc::default(),
         }
+    }
+
+    #[test]
+    fn autoplay_stops_requesting_frames_when_duration_is_unavailable() {
+        let mut w = window();
+        w.playing = true;
+        assert_eq!(w.repaint_delay(), Some(Duration::from_millis(16)));
+        w.total = 0;
+        w.bounds = [0, 0];
+        w.message = Notice::Error("Cannot start duration probe".into());
+        assert_eq!(w.repaint_delay(), None);
     }
 
     #[test]
