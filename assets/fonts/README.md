@@ -1,9 +1,9 @@
 # Build-time UI font
 
 The font binary is intentionally not stored in this Git repository. During a clean build,
-`build.rs` downloads `NotoSansCJKsc-Regular.otf` from a commit-pinned jsDelivr mirror of the
-official [`notofonts/noto-cjk`](https://github.com/notofonts/noto-cjk) repository into Cargo's
-`OUT_DIR`, verifies its SHA-256 digest, and embeds it in the application binary.
+`build.rs` downloads `NotoSansCJKsc-Regular.otf` from a pinned commit of the official
+[`notofonts/noto-cjk`](https://github.com/notofonts/noto-cjk) repository (raw.githubusercontent.com)
+into Cargo's `OUT_DIR`, verifies its SHA-256 digest, and embeds it in the application binary.
 
 - Source commit: `165c01b46ea533872e002e0785ff17e44f6d97d8c`
 - Source path: `Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf`

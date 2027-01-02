@@ -1,8 +1,8 @@
-# Windows 解码契约
+# 解码契约
 
 ## 数据路径
 
-播放器不调用系统媒体解码器，这份契约也不只适用于 Windows：解码在所有平台上相同。AC-4 压缩数据只经过锁定
+播放器不调用系统媒体解码器，解码在所有平台上相同。文件名里的 Windows 是历史原因，契约本身与平台无关。AC-4 压缩数据只经过锁定
 提交的 `MacinDecode-AC4-Core`；APAC 走 `MacinDecode-APAC-Core`（`decoder::apac`），见
 [ARCHITECTURE.md](ARCHITECTURE.md#apac-适配)；E-AC-3 走实验性第三方解码器 OpenJOC（`decoder::eac3`），见
 [ARCHITECTURE.md](ARCHITECTURE.md#e-ac-3-适配openjoc)。三者共用下面的 FIFO 和 `PlaybackKey`，seek 各有自己的

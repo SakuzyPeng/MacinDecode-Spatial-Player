@@ -246,8 +246,8 @@ impl Wake for DialogWake {
 }
 
 /// Visible dynamic-object numbers describe the fixed scene slots, not Core's
-/// lifetime-stable element IDs. LFE owns zero separately, so the dynamic range
-/// remains 1..=20 whether or not the presentation carries LFE.
+/// lifetime-stable element IDs. LFE owns zero separately, so they count from
+/// one up to `MAX_VIEW_OBJECTS` whether or not the presentation carries LFE.
 fn object_display_number(slot: usize) -> u64 {
     u64::try_from(slot.saturating_add(1)).unwrap_or(u64::MAX)
 }

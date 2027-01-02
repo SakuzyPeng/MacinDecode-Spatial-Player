@@ -240,7 +240,7 @@ def floor_square(edge, *, fill="none", stroke=None, width=1, opacity=None):
 
 
 def nameplate(x, y, sign, magnitude, *, level_db=None, opacity=1.0):
-    """The readout as app::draw_object_nameplates draws it: a dark pill with a
+    """The readout as app::meter_paint::nameplates draws it: a dark pill with a
     fixed cell for the sign, and the same value again as a strip along the
     bottom. Proportions follow NAMEPLATE_*; the size is enlarged to stay
     legible at README width."""

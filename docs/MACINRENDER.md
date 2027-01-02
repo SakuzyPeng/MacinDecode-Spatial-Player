@@ -1,20 +1,20 @@
 # MacinRender 播放集成
 
-Player 将 AC-4 Core 的 Scene 或 APAC 离散多声道 转换为 renderer-native Scene，经 MacinRender C ABI v1.57
+Player 将 AC-4 Core、APAC Core 和 OpenJOC 产出的 Scene（对象或离散声道）转换为 renderer-native Scene，经 MacinRender C ABI v1.57
 进行空间渲染及设备输出。Core 类型和平台指针均不进入 GUI；FFI 封装集中在独立 crate。
 
 ## 扬声器渲染后端
 
-`Audio settings → Speakers → Speaker renderer` 分别选择 SAF VBAP（默认）或 Triple Balance。
+**设置 → 扬声器 / 系统 → 扬声器渲染器** 选择 SAF VBAP（默认）或 Triple Balance，**输出与模式** 页的渲染器一格是同一个选项。
 macOS 的 SAF VBAP 沿用 Apple 几何，Triple Balance 使用标准几何。Windows 的两种算法和系统输出共用默认端点当前活动格式的几何预设。该选择只影响系统空间音频，软件双耳继续使用 SAF HRTF，Windows 对象直通保持原通路。旧设置缺少 `speaker_renderer` 时保持 VBAP；算法或几何改变会准备新输出并恢复当前播放位置。
 
 当前固定 Core `4ac7b8c7` 提供 C ABI 1.57。播放器使用的接口最低要求为 1.57，编译和运行时均检查该版本。1.45 新增的 Triple Balance **D mode** 只用于 48 kHz 离线渲染，播放器的实时 Scene 流不使用。后台以 null 输出实际提交对象、LFE 和静音补齐床，检查 worker 完成后才启用对应布局，不以创建成功代替可播放。探测不打开音频设备，失败显示结构化 backend diagnostic。
 
 Triple Balance 要求完整的 7.1.2 bed。播放器在原生边界为 LFE 增加九路永久静音的 bed 通道；普通对象照常提交，虚拟声道不占用播放器的源对象和表头。静音通道使用避开源 ID 的独立 ID，随 generation 重建，PCM 标为无信号，状态关闭且增益为零。源解码数据和场景元数据不修改。
 
-Triple Balance 按固定的 `LFE1` 标签路由低频信号。若 A-JOC 为 LFE 提供了位置，播放器在提交前移除初始状态和后续更新中的位置，保留启用状态、增益及其渐变。实时播放和离线响度测量共用这项处理，无需开启 Metadata compatibility。
+Triple Balance 按固定的 `LFE1` 标签路由低频信号。若 A-JOC 为 LFE 提供了位置，播放器在提交前移除初始状态和后续更新中的位置，保留启用状态、增益及其渐变。实时播放和离线响度测量共用这项处理，无需开启 **元数据兼容**。
 
-该床只承载一路 LFE。这些布局均自动合并双 LFE 输入。先应用各自的增益与静音，只有一路有信号时原电平通过，两路都有信号时将和乘以 `1/sqrt(2)`。合并结果只应用一次增益，22.2 使用第一个 LFE 输出。Triple Balance 和 Windows 单 LFE 端点均隐藏低频路由选项。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 Metadata compatibility 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
+该床只承载一路 LFE。这些布局均自动合并双 LFE 输入。先应用各自的增益与静音，只有一路有信号时原电平通过，两路都有信号时将和乘以 `1/sqrt(2)`。合并结果只应用一次增益，22.2 使用第一个 LFE 输出。**LFE 路由** 只在 macOS 的扬声器页出现，用 SAF VBAP 输出 22.2 时才能调整（`OutputSettings::offers_lfe_routing`），其余情况变灰。Windows 只有一个 LFE 端点，不画这一行。LFE 床及 22.2 要求 48 kHz 输入；无 LFE 的 7.1.4 / 9.1.6 点源沿用 Core 的输入采样率范围。严格模式保留坐标和 headLocked 的对象级错误。启用 **元数据兼容** 时，仅在实时提交边界适配对象的初始状态和字段更新；坐标按布局夹取，头部锁定按场景固定提交，PCM、增益、原始场景和 LFE 路由均保持原义。
 
 ## 播放策略
 
@@ -28,7 +28,8 @@ Triple Balance 按固定的 `LFE1` 标签路由低频信号。若 A-JOC 为 LFE 
 - 软件双耳使用 SAF HRTF，默认内置 SADIE II D1，可选择用户 SOFA。也可选择 [Room](#房间双耳)。
 - 系统模式跟随系统默认输出。Windows 的固定床超出静态槽位的位置采用所选后端的几何；
   静态槽位的最终角度由 Windows 的空间化器决定。
-- 软件朝向在 Mac 优先使用 AirPods，缺失或权限不可用时使用手动朝向；Windows 使用手动朝向。
+- 朝向来源为 **自动** 时，Mac 优先使用 AirPods，缺失或权限不可用时使用手动朝向，Windows 直接使用手动朝向。
+  也可以指定手动、固定、AirPods、[OSC](#osc-外部头追) 或 [PoseBridge](#posebridge-内置设备头追)。
   系统空间音频模式保持上游中性姿态，macOS 的系统头追由系统负责。
 
 软件双耳的设备输出在主音量之后使用两耳联动的采样峰值保护：5 ms 前视、100 ms 释放，
@@ -37,34 +38,28 @@ miniaudio 硬限幅之前平滑降低两耳增益。未触发保护时按原音�
 预先限幅。前视缓存保留暂停位置，并在 seek/新 epoch 时清空；结尾完整排出，媒体帧数不变。
 原生 Scene 的浮点拉取仍保留超满幅数据，系统空间音频交由系统处理最终输出。
 
-## 设置面板分页
+## 设置页的分区
 
-Audio settings 的内容按**播放模式**分页，页签由 `OutputPage::of` 给出：系统空间音频是
-`Speakers` / `Head`，软件双耳是 `HRTF` / `Headphones` / `Head`，其余（Windows 对象直通、
-以及无原生输出时的 Automatic）只有 `Head`。播放模式自己不是页签——它决定有哪些页签，
-所以留在页签栏上面的固定行里。只有一页时不画页签栏。
+设置页由 `app::settings_window` 绘制：左侧是分区（`SettingsSection`），右侧是选中的那一页。四个渲染引擎（`ActiveEngine`）各占一页，
+即 SAF HRTF、房间渲染器、扬声器 / 系统和对象直通，最后一页只在支持的平台出现。耳机补偿和头部追踪也各有一页。这些页都不随播放模式增减，
+任何时候都可以进去查看和预先配置。
 
-分页解决的不是「短一点」，而是**导航是否会被内容推走**。这些块原来是按模式逐个 `if` 堆在
-一列里，窗口高度是它们的和；换成折叠标题也只是把导航放进内容流，一个自己就比屏幕高的块
-（`Headphones` 展开约 750 pt）照样能把它下面的标题顶出屏幕。页签栏在内容之外，位置与任何
-一页的长度无关。
+播放模式和渲染器在 **输出与模式** 里选。`ActiveEngine::of` 从设置推出正在使用的引擎，左栏的绿色标记和右侧顶栏的状态都由它决定。
+**浏览不等于切换**：打开另一个引擎的页面时，顶栏给出 **切换到…**，点了才由 `ActiveEngine::apply_to` 改动模式和渲染器。
 
-记住的页签不随模式变化即时纠正，而是画的时候由 `OutputPage::resolve` 解析：当前模式有这一页
-就用它，没有就用该模式的第一页。回退只决定当前显示，只有显式点击页签才更新记忆值（包括点击
-已经显示的回退页）。因此绕到别的模式再回来，原来那一页还在。初值取 `Speakers`
-——它不属于双耳的任何一页，于是双耳会话开在自己的第一页而不是两种模式碰巧共有的那一页。
+分区列表在内容之外，位置与任何一页的长度无关。自己就比屏幕高的一页（耳机补偿）因此顶不走别的分区。
+没有打开的分区什么都不画，没有控件可以查，所以设置搜索用 `settings_window::search` 里手写的索引，新增设置项时要一并登记。
 
-`Headphones` 一页本身按「选 → 调 → 看结果」再分三段（`draw_hptf_chooser` /
-`draw_hptf_knobs` / `draw_hptf_response`），这也是三者相互依赖的顺序：ghost 画哪一份由选择页
-报出的悬停行决定，曲线画什么由旋钮决定。写盘那一步是 `stage_tuned_profile`，不碰任何应用状态，
+**耳机补偿** 一页按「选 → 调 → 看结果」分三段（`draw_hptf_chooser` / `draw_hptf_knobs` / `draw_hptf_response`），这也是三者相互依赖的
+顺序：ghost 画哪一份由选择区报出的悬停行决定，曲线画什么由旋钮决定。写盘那一步是 `stage_tuned_profiles`，不碰任何应用状态，
 因此那条 `#` 来源注释与文件名可以脱离 GUI 直接测。
 
 ## 房间双耳
 
-软件双耳的 `HRTF` 页顶部是 `Binaural renderer`：SAF HRTF（默认）或 Room，与系统空间音频的
-`Speaker renderer` 同构——两者向同一个立体声设备写同样的两声道，所以是模式内的选择而不是新模式，
-设备、头追和 `Headphones` 页沿用软件双耳。偏好字段为 `binaural_renderer`（`saf-hrtf` / `room`），
-旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 平衡参考监听室 v1 和 SADIE II D1。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
+软件双耳有两个渲染器，SAF HRTF（默认）和 Room，在 **输出与模式 → 渲染器** 里选，与系统空间音频的
+扬声器渲染器同构——两者向同一个立体声设备写同样的两声道，所以是模式内的选择而不是新模式，
+设备、头追和耳机补偿都沿用软件双耳。偏好字段为 `binaural_renderer`（`saf-hrtf` / `room`），
+旧设置缺省为 SAF HRTF。首次选择 Room 使用内置 48 kHz 均衡参考聆听室 v1 和 SADIE II D1。Room 另存 `room`（自选房间清单，空为内置房间）、`room_hrir`（个人 HRIR 包清单，空为房间包
 默认绑定）、`room_scale`（`automatic` / `fixed`，缺省自动）和 `room_metres_per_unit`（固定比例的值，
 0.01–100，默认 1.5；加载时钳入范围，非有限值回到默认；自动时保留，改回固定即恢复），对应上游
 C ABI 的 `adm_room_config_t`：自动即 `metres_per_unit = 0`（1.49 起，也是上游默认），以听者为原点，
@@ -101,7 +96,7 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
 ### 3D 场景的房间视图
 
 `SceneInput::room` 有值时，`scene::build` 画房间视图而不是声像器方盒；`PlayerApp::room_view` 在
-`OutputSettings::room_selected()`、房间包可读且 Visual settings 的 **Draw the modelled room**（偏好字段
+`OutputSettings::room_selected()`、房间包可读且视觉与舞台的 **绘制建模房间**（偏好字段
 `room_view`，默认开）同时成立时给出它，每帧按当前比例（`OutputSettings::room_fixed_scale`，自动为 `None`）构造。对象的位置统一走
 `scene::object_position`：方块、落地线、足迹、轨迹和 app 画的铭牌（`nameplate_anchor`）都问同一处，
 互相不会对不上。普通视图的输出不变：用同一组对象和相机，经 wgpu 实际渲染的图像与改动前逐字节相同。
@@ -110,7 +105,7 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
 世界原点，房间 x 前、y 左、z 上转为场景的 −Z、−X、+Y；对象与人偶保持各自的世界尺寸。
 
 - **只画实际位置。** `RoomView::place` 逐项转写上游 `mradm-dsp` 的 `room::geometry::position`：固定比例按
-  Scene unit 缩放整个向量，自动比例按 `room_offset` 逐轴缩放到该方向的墙；之后都至少保持 `minimum_distance`，
+  Scene unit 缩放整个向量，自动比例按 `wall_reach` 逐轴缩放到该方向的墙；之后都至少保持 `minimum_distance`，
   沿自身射线停在第一面墙的 `boundary_clearance` 之内。
   屏幕参考对象也应用极坐标边缘变换。头部锁定对象先按会话创建时的房间在头部坐标系里完成放置，再随头部转到画面中。
   位于听者正中的声源按初始方向放在正前方。
@@ -143,8 +138,8 @@ SAF HRTF 和内置房间共用约克大学 SADIE II D1（Neumann KU100）48 kHz 
   没有声学作用。
 
 屏幕映射存于 `room_screen`（`backend/screen.rs` 的 `ScreenSettings`）：重放屏幕与自定义制作屏幕
-各自带开关，关闭时保留几何。`config_json` 生成 C ABI 1.47 `adm_create_scene_stream_with_room_ex`
-所收的 `mradm.screen-config` v1，关闭的屏幕省略，即用上游缺省（无重放屏幕＝位置不变；无制作屏幕＝
+各自带开关，关闭时保留几何。`config_json` 生成 C ABI 1.47 引入的
+`mradm.screen-config` v1，随会话创建传入，关闭的屏幕省略，即用上游缺省（无重放屏幕＝位置不变；无制作屏幕＝
 标准 58°／1.78）。`ScreenGeometry::edges` 逐项转写上游 `mradm-dsp` 的 `room::screen::edges`，
 供界面在提交前拒绝渲染器不接受的几何；最终判断仍在渲染器。存储中被拒的几何在加载时回到标准屏幕。
 界面以草稿编辑、Apply 一次提交，因为屏幕随会话固定，每次提交都会准备新输出。
@@ -162,8 +157,8 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 `adm_room_config_t.hrir_manifest` 传入；会话经 `adm_create_scene_stream_with_room_quality` 创建，房间包用
 `adm_room_load` 载入、调用返回即释放（上游的流与切换请求各自持有所需的包）。Light 档需要 C ABI 1.51。
 
-- **Room quality** 支持 Light（默认，`light`）和 Full（`realtime`）。
-  Light 使用较短的滤波器、二阶早反射和单晚场以减少计算量。Realtime 保留完整滤波器和多锚点晚场。
+- **房间质量** 支持轻量（默认，`light`）和完整（`realtime`）。
+  轻量使用较短的滤波器、二阶早反射和单晚场以减少计算量。完整保留全部滤波器和多锚点晚场。
   切换档位会准备新的播放会话。
 - **早反射与晚场电平**是可热切换的房间参数。晚场增益通过 C ABI 1.52 的 `late_level_db` 传入，完全静音时将播放用清单的 `late_energy` 置零。早反射按各频带剩余反射能量乘以 `10^(dB/10)`，每次反射最多保留全部入射能量。空间包的 `early_scatter` FIR 按振幅增益缩放，早场静音时写为零。后台从原始包准备临时清单，校验原资产并保留原 HRIR 绑定，两项 0 dB 时直接使用原始清单。
 - Room 的处理时钟和 presented frames 跟随已加载房间包的 48/96 kHz 采样率，内置房间为 48 kHz。
@@ -197,7 +192,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
   所以 22.2 只能播放 48 kHz 的节目，与房间的采样率无关。`validate_source` 在准备新输出之前就拒绝不合适的组合，原来的输出继续播放。
 - **背压。** 声像器每混一块就向前走一步，被拒绝的块不能再混一次。`Session::submit` 先确认流或转换器装得下这一块（流的输入队列为
   `INPUT_QUEUE` = 32768 帧），装不下就在混音之前返回 `false`。测试比较了队列始终很空和始终很满两种提交方式，输出逐位相同。
-- **元数据。** `TripleBalanceMetadata` 在这里总是启用修正，不看系统输出的 Metadata compatibility 开关：坐标夹到声像器的范围内
+- **元数据。** `TripleBalanceMetadata` 在这里总是启用修正，不看系统输出的 **元数据兼容** 开关：坐标夹到声像器的范围内
   （7.1.4 和 9.1.6 的 z 不小于 0），渐变越界处补上拐点，去掉头部锁定。屏幕映射原本由房间完成，声像器没有屏幕，
   因此混音前按解码器的原始时间轴取出运动中的位置，再逐样本用 `ScreenMapping::scene_position` 映射到重放屏幕。
   静止段只提交变化点，切换屏幕参考保留原有的位置和增益渐变。映射后不再带屏幕标记。
@@ -266,7 +261,7 @@ AC-4 Scene 的 `screen_factor` 按 Core 的 ADM 导出规则转换成 `screenRef
 
 biquad 的响应与采样率有关，所以曲线按「路径 + 设计采样率」缓存，两者任一改变都重新读文件；没有
 运行中的输出时按 Scene 输出固定的 48 kHz 绘制。当前这条和 ghost 各占一个槽位，扫过整个列表
-也只在换到另一行时才读一次文件。「Refresh profile folder」连同槽位一起清掉，免得改过的文件还留着旧图。
+也只在换到另一行时才读一次文件。文件列表的 **刷新** 连同槽位一起清掉，免得改过的文件还留着旧图。
 
 悬停 `hptf/` 列表里的另一份，把它的曲线淡淡地画在当前这条后面，坐标轴同时覆盖两条——画到框外的对比
 比没有还糟。它**只是画出来**：`set_hptf` 收不到任何东西，所以翻文件夹不会把正在试听的那一份交叉淡化
@@ -275,7 +270,7 @@ biquad 的响应与采样率有关，所以曲线按「路径 + 设计采样率�
 profile 时，ghost 就是整张图。
 
 ghost 按文件原样画，不叠 `auto_trim_db`：那份衰减是渲染器为**正在跑的**那一条算出来的，套到另一份
-上就是编造。当前这条确实带着衰减时两条线不是同一种量，图例给 ghost 标上 `as written` 说明这一点——
+上就是编造。当前这条确实带着衰减时两条线不是同一种量，图例给 ghost 标上“原样”说明这一点——
 和未运行时标"衰减前"是同一条规矩。
 
 ### 两个旋钮
@@ -283,10 +278,10 @@ ghost 按文件原样画，不叠 `auto_trim_db`：那份衰减是渲染器为**
 profile 之上给使用者两个控制，**只给两个**。这是个检视工具，摆十段 biquad 让人捏，会和它其余每一个
 决定作对；两个有名有姓、可核对的旋钮不会。
 
-**Bass**：105 Hz、Q 0.70 的低架，±6 dB。这两个数字就是 AutoEq `--bass-boost` 用的那一个架——所以
+**低频**（Bass）：105 Hz、Q 0.70 的低架，±6 dB。这两个数字就是 AutoEq `--bass-boost` 用的那一个架——所以
 把一份 `wo_bass` 的 profile 加 +6，得到的是它发布的那份预设本身，而不是"差不多"。旋钮因此是可核对的。
 
-**Tilt**：绕 1 kHz 的直线斜率，±2 dB/oct。
+**倾斜**（Tilt）：绕 1 kHz 的直线斜率，±2 dB/oct。
 
 斜率这个控制值得说清楚，因为**显而易见的做法是错的**。一对共用转折点的高低架（"tilt EQ"的常见实现）
 根本不是恒定斜率：Q 0.707 下它在 300 Hz 以下和 3 kHz 以上各自压平，实测对 −1 dB/oct 的直线最大差
@@ -313,7 +308,7 @@ profile 之上给使用者两个控制，**只给两个**。这是个检视工�
 profile 的段数加派生段超过 32 时**拒绝**而不是丢弃尾巴，理由和解析时一样：渲染器会拒收，画一条它不会
 播的曲线比报错更糟。
 
-面板上派生段单独计数（`10 bands + 4 adjustment`），旋钮不在零点时用虚线另画一条"profile 本身"。文件
+面板上派生段单独计数（例如“10 个频段 + 4 个调整”），旋钮不在零点时用虚线另画一条"profile 本身"。文件
 要的和使用者要的，任何时候都分得开——这正是这块面板拿掉"compensation"一词的那条道理。
 
 ### 左右耳分开
@@ -325,20 +320,20 @@ C ABI 1.50 的 `adm_scene_output_set_hptf_stereo_ex`（左右各一个文件）�
 但仍承受**两耳共同**的 `AUTO_TRIM` 衰减；两耳配置不同时旧的单耳 `get_hptf_info` 返回 UNSUPPORTED。
 所以播放器读状态**一律**走双耳查询，`HptfStatus` 按耳给出 `left` / `right`，`applied_revision` 只有一个。
 
-设置文件从 v2 起在 `output.headphones` 下用 `shared` 和 `pair` 分别保存文件路径及 Bass、Tilt、自动衰减。分耳配置的两个文件齐备后作为一次修订下发，两耳使用相同的调整和自动衰减量。
+设置文件从 v2 起在 `output.headphones` 下用 `shared` 和 `pair` 分别保存文件路径及低频、倾斜、自动衰减。分耳配置的两个文件齐备后作为一次修订下发，两耳使用相同的调整和自动衰减量。
 `bypassed` 作用于两耳。旁路及未配齐时，输出使用空级联、零调整和关闭的自动衰减。快速切换会在准备线程完成当前请求后应用最新选择。
 `separate_ears` 决定编辑和播放哪一套。旧设置的 `hptf` 和 `hptf_right` 按保存时的模式迁移；分耳设置缺少独立的共享文件时，共享方案留空。
 
 准备失败时，控制器恢复上次被接受的完整 HpTF 设置，包括旁路状态和两个方案，避免把一侧的文件写入另一套配置。新输出尚无已接受的配置时保持旁路，文件选择保留供修正。
 `active_hptf` 对照运行中的修订号返回正在生效的左右路径。共享模式下两者相同。
 
-「Save as…」在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
+**另存为…** 在分耳时每耳各写一份（来源相同则只写一份、两耳共用），文件导入改为
 `Catalog::refresh(Vec<PathBuf>)` 按序导入多份，`hptf_targets` 记下每份对应哪只耳朵；选中与旋钮归零仍是同一次 settings 变更。
 每份文件单独暂存，导入器负责处理目标目录重名。批次失败时会回滚本次创建的文件。
 
 ### 存成 profile
 
-「Save as…」把 profile 加调整写成一份普通的 ParametricEQ 文件，经**现有的导入路径**进 `hptf/`，
+**另存为…** 把 profile 加调整写成一份普通的 ParametricEQ 文件，经**现有的导入路径**进 `hptf/`，
 选中它，旋钮归零。调好的设置于是变成一份正常的、有哈希有索引、可以拷给别人的 profile，而不是
 `settings.json` 里两个别人看不见的数。
 
@@ -377,7 +372,8 @@ SADIE D1 KU100 这类做过扩散场均衡的 HRTF，应配扩散场目标的 pr
 v1.38 的内存参数接口也已绑定：`adm_hptf_band_t` / `adm_hptf_parameters_t` 两个 POD（连同 size 与
 offset 一起进了 `abi_probe.c` 的布局对拍），`parse_parametric_eq` 走一次性 context 把 AutoEq 文本解析到
 调用方的数组里（先问段数再取值的两次调用），`Control::set_hptf_parameters` 直接下发内存中的级联、不经
-文件。目前只有解析这半边有调用方——就是上面那道解析对账；下发那半边留给需要它的编辑界面。
+文件。解析用于上面那道对账，下发用于旋钮离开零点时的派生级联：单份配置走它，左右分开走双耳版本
+`Control::set_hptf_stereo_parameters`（`backend::HptfRequest::apply`）。
 此接口独占每次调用的错误字符串，准备时不持有 Rust 共享 gate 或原生输出控制锁，慢读取与系数设计
 不阻塞 Scene 提交、状态、暂停或音量；仅最终发布使用原生短锁。播放器串行化准备请求并携带 revision，
 仅成功请求更新等待回调确认的 revision，失败不会覆盖最后成功的配置。换档位在 2048 帧窗口内线性混合两条级联，
@@ -388,7 +384,7 @@ offset 一起进了 `abi_probe.c` 的布局对拍），`parse_parametric_eq` 走
 再压一点——这是频响界，不是瞬态限幅。设置里显示的 `max_response_db` 高于 0 表示该曲线可能触到天花板。
 
 生效状态从输出实时派生，与 SOFA 同一套语义：选中不等于生效，`applied_revision` 回显到播放器
-送出的 revision 才算 **in use**。渲染器能让补偿跨自己的后端和设备切换存活，但播放器重建输出
+送出的 revision 才显示 **使用中**，在那之前是 **已选用**。渲染器能让补偿跨自己的后端和设备切换存活，但播放器重建输出
 （换模式、换设备）会得到一个全新的输出对象，其上没有补偿，因此每次装载设置和每次建好输出都
 重新对账一次。准备期间保存请求和最后成功配置各自的身份；失败时恢复最后成功配置及 preamp 策略，
 保留实际生效状态，并允许修正文件后再次选择同一路径。
@@ -419,16 +415,16 @@ Player 调用 `semantic_complete(SemanticScope::Spatial)` 保留非耳机语义�
 ### 朝向控制面与全局按键
 
 朝向是否归播放器持有，只由 `SpatialBackendKind::carries_head_orientation()` 回答（对 `resolved()`
-之后的模式提问，`Automatic` 不是答案）：头追线程的 enable、`Head` 页是否给控件、PoseBridge 设备窗
-的 enable，以及场景标题旁的朝向盘是否绘制，四处同问一处。其余模式下头追线程把 goal 归零并直接落位，
-呈现的是恒等姿态；朝向盘因此不画，否则就是拿一个笃定的零覆盖本程序并不知道的朝向。
+之后的模式提问，`Automatic` 不是答案）：头追线程的 enable、**头部追踪** 页是否给控件、页内 PoseBridge 工具
+的 enable，以及场景工具栏的朝向指示器是否绘制，四处同问一处。其余模式下头追线程把 goal 归零并直接落位，
+呈现的是恒等姿态；指示器因此不画，否则就是拿一个笃定的零覆盖本程序并不知道的朝向。
 
-朝向盘取从后上方看听者的单一参照系：环上的点在 `(-sin yaw, -cos yaw)` 方向，正前为上；中间的视线
-是内盘的一条弦，法向偏移随 pitch 取负（抬头上移），方向随 roll 顺时针（从后看右耳下沉）。人工地平仪
+朝向指示器（`app::head_puck`）取从后上方看听者的单一参照系：方框内的小方块沿圆周走到 `(-sin yaw, -cos yaw)` 方向，正前为上；中间的视线
+是内侧圆的一条弦，法向偏移随 pitch 取负（抬头上移），方向随 roll 顺时针（从后看右耳下沉）。人工地平仪
 会把这条线画在头自身的参照系里、与运动反向，但 yaw 在随头旋转的参照系里没有意义，所以两半统一取世界
 参照系，线跟着头走而不是与之相反。颜色取 `HeadStatus::confidence()` 三档：Tracking 绿、Held 灰、
 Degraded 红。Tracking 期间 `sync_output` 额外请求 33 ms 重绘——传感器在不播放时照样转，否则听者小人
-和朝向盘都落在 2 秒心跳上。
+和朝向指示器都落在 2 秒心跳上。
 
 全局按键（默认 `R` 回正、`H` 暂停跟随、方向键转头，`Shift` 为细步长）从 `shortcuts::Shortcuts` 里查，用户可以改。
 它们在面板之前读取。窗口失焦、菜单或模态对话框打开时，主窗口让出按键。听者按键还要求 `egui_wants_keyboard_input()` 为假，即无任何控件持有键盘焦点。应答过的按下从输入里取走，
@@ -448,7 +444,7 @@ Degraded 红。Tracking 期间 `sync_output` 额外请求 33 ms 重绘——传�
 
 舞台的听者视角（`src/app/listener_view.rs`）根据朝向来源处理拖动。
 
-- **手动、固定或未接入传感器的 Automatic**。拖动走 `Command::Turn`，与朝向盘共用手动控制。
+- **手动、固定或未接入传感器的 Automatic**。拖动走 `Command::Turn`，与朝向指示器共用手动控制。
   镜头松手后和下一次方向键操作都从最后请求的角度继续。这样头追线程约 24 ms 的平滑过程不会把画面拉回旧位置。
 - **AirPods、PoseBridge、OSC 或已开始追踪的 Automatic**。每帧取一次头追线程发布的姿态，平滑后用它放置头部锁定对象并驱动镜头。
   拖动只给镜头加偏航和俯仰偏移，翻滚仍取传感器的读数。传感器继续采样，音频参考方向不变。
@@ -613,7 +609,7 @@ python3 scripts/package-player.py
 ```
 
 播放器静态链接 MacinRender C ABI 与头追桥接源码；传递依赖由岛的链接清单提供。
-Mac `.app` 包含运动权限声明及本地签名，Windows 载荷只有 EXE，许可内嵌于 About。
+Mac `.app` 包含运动权限声明及本地签名，Windows 载荷是一个 EXE 加 `video-export/` 里的导出动态库，许可内嵌于关于页。
 安装包检查实际载荷、系统依赖、原生渲染及图形窗口，详见 [安装包与 CI](PACKAGING.md)。
 macOS 包使用圆角像素图标，Windows 可执行文件嵌入直角方块图标；窗口图标直接编译进程序。
 图标源文件和再生成方式见 [应用图标](../assets/icons/README.md)。Windows 构建还需要 SDK 的资源编译器，
@@ -658,7 +654,8 @@ PoseBridge 的 YXZ/XYZW 不是播放器的物理 ZXY/WXYZ。以其语义 Euler �
 消费先检查 fresh 和接收后年龄（默认 100 ms，50–500 ms），再去重，宿主排队时间也计入。
 失效后冻结已经呈现的朝向并停止平滑和渲染保活；同序号不能恢复。新鲜同角度采样仍提交，
 使 Scene 的 tracking-active 低预缓冲不因听者暂时静止而超时。
-设备时间、接收后年龄与运动到声音延迟不混用；没有时钟同步或预测。
+设备时间、接收后年龄与运动到声音延迟不混用。普通追踪没有时钟同步或预测。打开 **增强追踪** 后由
+`posebridge::enhancement` 用设备时间戳对齐两边时钟，再按同帧角速度做短时预测，见 [POSEBRIDGE-ENHANCEMENT.md](POSEBRIDGE-ENHANCEMENT.md)。
 
 安装轴检查不访问设备，只读已呈现的姿态。一个物理动作绕单一头部轴旋转——点头绕 right、摇头绕 up、
 侧倾绕 forward——而 mounting 正是把传感器轴映射到这三个头部方向，所以动作在姿态上转出的规范轴，
