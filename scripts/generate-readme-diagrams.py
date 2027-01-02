@@ -20,6 +20,7 @@ from math import cos, log10, pi, radians, sin, sqrt
 from pathlib import Path
 import argparse
 import importlib.util
+import json
 import shutil
 import subprocess
 
@@ -1979,11 +1980,21 @@ def build_room_input():
     reach = (150, 104)
     wall = blend(MUTED, STAGE, .25)
     # Nominal 7.1.4 azimuths, positive to the listener's right.
-    bed = {"L": -30, "C": 0, "R": 30, "Ls": -90, "Rs": 90, "Lb": -135, "Rb": 135}
-    place = lambda degrees, radius=.84: (
-        max(-.86, min(.86, 1.25 * radius * sin(radians(degrees)))),
-        max(-.86, min(.86, -1.25 * radius * cos(radians(degrees)))))
-    objects = [(1, (-.17, -.5)), (2, (.55, .14))]
+    bed = {"L": -30, "C": 0, "R": 30, "Lss": -90, "Rss": 90, "Lrs": -135, "Rrs": 135}
+
+    def place(degrees):
+        # Keep the bearing when drawing the rectangular room.
+        dx, dy = sin(radians(degrees)) / reach[0], -cos(radians(degrees)) / reach[1]
+        radius = .86 / max(abs(dx), abs(dy))
+        return dx * radius, dy * radius
+
+    # Scene +Y points forward, towards the top of the picture. The room settings
+    # test checks the gains and channel names against the player's 7.1.4 array.
+    fixture = ROOT / "tests/fixtures/room-input.json"
+    objects = []
+    for item in json.loads(fixture.read_text(encoding="utf-8")):
+        x, y = item["position"]
+        objects.append(((x, -y), item["gains"]))
     for index, (title, lines) in enumerate([
             ("Direct", ["Each object sounds from its own place,", "and the room answers it there."]),
             ("Virtual speakers", ["Objects are mixed to fixed speakers first,",
@@ -1999,7 +2010,7 @@ def build_room_input():
             "M{} {}L{} {}".format(*map(fmt, (*point(a), *point(b)))), colour, weight, dash=dash)
         listener_at = (0, 0)
         if index == 0:
-            for _, at in objects:
+            for at, _ in objects:
                 # One reflection off the nearest wall: the mirrored source's
                 # straight line crosses the wall where the sound turns.
                 side = -1 if abs(at[1]) > abs(at[0]) else 1
@@ -2014,20 +2025,23 @@ def build_room_input():
                 body.append(line(bounce, listener_at, blend(ACCENT, STAGE, .35), 1, "3 3"))
                 body.append(line(at, listener_at, ACCENT, 1.6))
         else:
-            feeds = {1: ("L", "C"), 2: ("Rs", "R")}
-            for number, at in objects:
-                for name in feeds[number]:
-                    body.append(line(at, place(bed[name]), blend(INK, STAGE, .35), 1, "2 3"))
-            for name in ("L", "C", "R", "Rs"):
-                body.append(line(place(bed[name]), listener_at, ACCENT, 1.6))
+            active = set()
+            for at, gains in objects:
+                for name, gain in gains.items():
+                    if gain > 0:
+                        active.add(name)
+                        body.append(line(at, place(bed[name]), blend(INK, STAGE, .35),
+                                         .6 + 2 * gain, "2 3"))
             for name, degrees in bed.items():
                 px, py = point(place(degrees))
-                lit = name in ("L", "C", "R", "Rs")
-                body.append(rect(px - 11, py - 9, 22, 18, stroke=ACCENT if lit else wall,
+                lit = name in active
+                if lit:
+                    body.append(line(place(degrees), listener_at, ACCENT, 1.6))
+                body.append(rect(px - 13, py - 9, 26, 18, stroke=ACCENT if lit else wall,
                                  fill=ACCENT if lit else BACKGROUND))
                 body.append(text(px, py + 4, name, size=10, weight=600, mono=True,
                                  fill=INK if lit else MUTED, anchor="middle"))
-        for number, at in objects:
+        for number, (at, _) in enumerate(objects, 1):
             px, py = point(at)
             if index == 0:
                 body.append(segment_chip(px - 9, py - 9, 18, number))
@@ -2046,7 +2060,8 @@ def build_room_input():
     body.append(stroke_path("M160 402H184", blend(ACCENT, STAGE, .35), 1, dash="3 3"))
     body.append(text(192, 406, "one reflection of many", size=10.5, fill=MUTED))
     body.append(stroke_path("M450 402H474", blend(INK, STAGE, .35), 1, dash="2 3"))
-    body.append(text(482, 406, "mixed to speakers, before the room", size=10.5, fill=MUTED))
+    body.append(text(482, 406, "object to speaker · thicker lines mean higher gain",
+                     size=10.5, fill=MUTED))
     body.append(text(22, height - 18, "Seen from above; heights left out", size=11, fill=TEXT))
     body.append(text(width - 22, height - 18,
                      "Channel programmes keep their own layout either way",
@@ -2056,10 +2071,10 @@ def build_room_input():
         "The modelled listening room from above, twice, with the listener in the "
         "middle and two objects. With direct input each object sounds from its own "
         "place: a line runs from it to the listener, and a dashed one by way of the "
-        "nearest wall stands for the reflections. With virtual speakers each object "
-        "is first mixed to the speakers near its direction, and the sound reaches "
-        "the listener from those speakers, which the room renders. The other "
-        "speakers of the 7.1.4 layout stay quiet.", body)
+        "nearest wall stands for the reflections. With virtual speakers, object 1 "
+        "feeds L, C and both side surrounds. Object 2 feeds both side and both "
+        "rear surrounds. Thicker dotted lines indicate higher gain. The room "
+        "renders the six active speakers of the 7.1.4 layout.", body)
 
 
 BUILDERS = {

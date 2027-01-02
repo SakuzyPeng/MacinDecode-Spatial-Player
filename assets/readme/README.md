@@ -75,6 +75,11 @@ They carry labels only: the prose that explains them lives in the manual beside
 each image, where it can be translated and searched. Their frame, palette and
 isometric camera are the scene's, so all fourteen read as one set.
 
+The room diagram reads two ear-level scene positions and their 7.1.4 gains
+from [room-input.json](../../tests/fixtures/room-input.json). The dotted lines
+grow thicker with gain. On macOS and Windows, `cargo test room_diagram` checks
+the examples against Triple Balance and the channel labels in the room settings.
+
 The two magnetic pictures show one moment of a sweep, so the second can follow
 the first: the latest reading 50 degrees right of forward and 15 below the
 horizon, the nearest cell not read yet one column to its right, and "Turn it to

@@ -325,11 +325,11 @@ LABELS = {
     "Virtual speakers": "虚拟扬声器",
     "Objects are mixed to fixed speakers first,": "先把对象混到固定的扬声器，",
     "and the room plays those speakers.": "再由房间渲染这些扬声器。",
-    **{name: name for name in ("L", "C", "R", "Ls", "Rs", "Lb", "Rb")},
+    **{name: name for name in ("L", "C", "R", "Lss", "Rss", "Lrs", "Rrs")},
     "front": "前",
     "direct sound": "直达声",
     "one reflection of many": "众多反射中的一条",
-    "mixed to speakers, before the room": "进入房间之前，先混到扬声器",
+    "object to speaker · thicker lines mean higher gain": "对象送往扬声器，线越粗增益越高",
     "Seen from above; heights left out": "俯视图，省略了高度",
     "Channel programmes keep their own layout either way":
         "离散声道节目始终沿用自己的布局",
@@ -406,8 +406,8 @@ DESCRIPTIONS = {
     _PLAYER + "objects in the modelled room": (
         "对象怎样进入房间",
         "建模听音室的两张俯视图，听者在中间，有两个对象。直接渲染时，每个对象从自己的位置发声，实线直达听者，"
-        "经过最近墙面的虚线代表反射。使用虚拟扬声器时，对象先混到方向相近的扬声器，声音再从这些扬声器到达听者，由房间渲染。"
-        "7.1.4 布局里的其他扬声器没有声音。"),
+        "经过最近墙面的虚线代表反射。使用虚拟扬声器时，1 号对象送到左前、中置和两侧环绕，2 号对象送到两侧和后方的四只环绕。"
+        "点线越粗，增益越高。房间渲染 7.1.4 布局中这六只有信号的扬声器。"),
 }
 
 # Units and toolbar words that stand as they are, next to figures and signs.
