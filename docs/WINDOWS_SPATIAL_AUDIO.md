@@ -20,7 +20,7 @@ native crate 看不到 AC-4 bitstream、Core Session 或 Core 的借用类型。
 
 - 独立设备目录 worker 在 MTA 枚举活动 `eRender` endpoint，读取稳定 endpoint ID、友好名称、系统默认
   标记，并通过 `GetMaxDynamicObjectCount` 探测 Spatial Audio 容量；目录约每 2 秒刷新。
-- UI 可选择“系统默认”或明确 endpoint ID。所选 ID 由 eframe 持久化；断开时临时回退到兼容的系统
+- UI 可选择“系统默认”或明确 endpoint ID。所选 ID 存在 `settings.json` 的输出设置里；断开时临时回退到兼容的系统
   默认设备，恢复后自动回切。选择“系统默认”时会跟随默认 endpoint 的变化。
 - 对象格式固定为 1 声道、32-bit IEEE float、Scene 原始采样率。
 - 对象直通优先给每个主声道或对象分配一个动态槽位。若额度不足，且所有主声道都有稳定的扬声器标签，
@@ -80,7 +80,7 @@ Windows 系统空间音频的对象输出默认使用 7.1.4。只有默认端点
 - producer 标记 EOS 且 FIFO 排空后，对所有已激活对象调用 `SetEndOfStream`；完成最后一次
   `EndUpdatingAudioObjects` 后立即释放这些对象接口，同时保留已结束的 stream，以免后续 update 复用
   已失效对象并进入 Failed。播放器按顺序、单曲循环、列表循环或随机模式决定重播当前来源、切换
-  来源或结束；同一来源重播使用压缩缓存 seek 到 0，签名兼容时直接替换 source。
+  来源或结束；同一来源重播沿用已打开的文件句柄 seek 到 0，签名兼容时直接替换 source。
 - 若首选 endpoint 消失会临时使用兼容默认设备；没有任何活动 endpoint 能容纳当前 Scene 时，播放器
   保存文件、绝对位置、音量和播放意图，暂停等待设备恢复。
 

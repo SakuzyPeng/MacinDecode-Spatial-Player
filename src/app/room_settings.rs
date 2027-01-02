@@ -1932,6 +1932,40 @@ mod tests {
     use super::{RoomGeometrySlot, package_label, room_view_of};
     use crate::backend::{BinauralRenderer, OutputSettings, RoomScale, SpatialBackendKind};
 
+    #[cfg(macinrender_output)]
+    #[test]
+    fn room_diagram_matches_the_virtual_speaker_mix() {
+        #[derive(serde::Deserialize)]
+        struct Object {
+            position: [f32; 2],
+            gains: std::collections::BTreeMap<String, f32>,
+        }
+
+        let objects: [Object; 2] =
+            serde_json::from_str(include_str!("../../tests/fixtures/room-input.json")).unwrap();
+        let array = super::SpeakerLayout::SevenOneFour.room_array();
+        for mut object in objects {
+            let [x, y] = object.position;
+            for (speaker, actual) in array.speakers().zip(array.gains([x, y, 0.0])) {
+                let label = super::SPEAKERS_7_1_4
+                    .iter()
+                    .find(|s| s.code == speaker.label)
+                    .unwrap()
+                    .short;
+                let shown = object.gains.remove(label).unwrap_or_default();
+                assert!(
+                    (actual - shown).abs() < 1e-5,
+                    "({x}, {y}) at {label}: diagram {shown}, renderer {actual}"
+                );
+            }
+            assert!(
+                object.gains.is_empty(),
+                "unknown speakers: {:?}",
+                object.gains
+            );
+        }
+    }
+
     #[test]
     fn the_room_view_needs_the_room_renderer_a_readable_package_and_the_switch() {
         let dir = tempfile::tempdir().unwrap();

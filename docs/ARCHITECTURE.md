@@ -1,4 +1,4 @@
-# 架构草案
+# 架构
 
 ## 目标结构
 
@@ -37,7 +37,8 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 `decode` 控制 Core 解码，`openjoc` 控制 E-AC-3 解码和旧版载体探测（见 [E-AC-3 适配](#e-ac-3-适配openjoc)）。
 `windows_spatial_output` 表示 Windows + decode；`macinrender_output` 表示 macOS/Windows + decode + macinrender，
 离线渲染、响度归一化和播放增益都在这一门控下；`video_export` 表示 `video-export` feature 且目标为
-`aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`；`spatial_output` 为两种真实输出的并集。几个 cfg 均由
+`aarch64-apple-darwin` 或 `x86_64-pc-windows-msvc`；`posebridge_input` 表示 macOS/Windows + posebridge；
+`spatial_output` 为两种真实输出的并集。几个 cfg 均由
 `build.rs` 统一生成并注册 `rustc-check-cfg`。原有 Windows 专用代码使用独立的 Windows 门控，
 共享 Scene 算术与无声预览只依赖 decode。
 
@@ -79,9 +80,12 @@ MacinRender 系统空间音频／软件双耳输出。MacinRender 还在不打�
 - `backend::source` 在任意 Windows render quantum 上消费 Scene FIFO，裁剪负时间和重叠、为空隙补零，
   并在 quantum 起点计算 OAMD ramp 状态；
 - `backend::windows` 把播放器语义适配为独立 native crate 的安全接口，不把 COM 类型泄漏到播放器；
-- `crates/windows-spatial-audio` 是 Windows COM 的 `unsafe` 边界，负责 endpoint 枚举/选择、COM 对象流、
-  动态对象、静态 LFE、事件等待、source replacement 和原始 `f32` buffer；主程序仍设置
-  `unsafe_code = "forbid"`。新增 `crates/macinrender` 独立封装 C ABI、句柄生命周期与原生头部采集；
+- 主程序设置 `unsafe_code = "forbid"`，全部 `unsafe` 都在四个各自只暴露安全接口的 crate 里：
+  - `crates/windows-spatial-audio` 是 Windows COM 边界，负责 endpoint 枚举/选择、COM 对象流、动态对象、静态 LFE、
+    事件等待、source replacement 和原始 `f32` buffer；
+  - `crates/macinrender` 封装 MacinRender 的 C ABI、句柄生命周期、Atmos 标签辅助与原生头部采集；
+  - `crates/video-export` 在运行时加载 FFmpeg 与 GPAC 的导出动态库，见[视频导出](#视频导出)；
+  - `crates/media-controls` 封装系统媒体会话，见下文 `app::system_media`；
 - `backend::state` 是 OAMD 状态解析（`element_state_at` 及其 ramp 插值）与瞬跳语义判定。它**不带平台
   门控**：内容只是跨平台解码器类型上的算术，放在 Windows-only 的 `backend::source` 里意味着它的测试
   哪都跑不了——而这恰好是最容易算错、又最不容易被发现的一段；
@@ -294,9 +298,10 @@ LFE 与其他声道同样使用 K 加权，不设单位例外；这是独立声�
 UI 按所选单位显示单声道诊断读数，并由 `backend::state` 的对拍测试（dev-dependency `ebur128`）保证它和参考实现
 在 0.01 LU 内一致。
 
-场景使用独立于 Core `element_id` 的可见编号：存在 LFE 时，它的柜体六面固定显示 `0`；动态对象不论
-是否存在 LFE，都按稳定场景槽位显示 `1..=20`。**Visual settings** 中的 **Element numbers (IDs)** 可整体开关，默认开启。编号
-采用留有接缝的七段码，并作为略高于表面的 3D 几何绘制：旋转和透视自然跟随所在面，背面的编号由
+方块和低频箱的六个面都写着同一个标签，与 Core 的 `element_id` 无关。声道音频（包括 LFE）显示源声道名，
+动态对象按稳定场景槽位从 1 开始编号，最多 `MAX_VIEW_OBJECTS`（22）个，没有声道名的 LFE 显示 `0`。
+**视觉与舞台** 中的 **元素标签（ID）** 可整体开关，默认开启。数字采用留有接缝的七段码，声道名由 `scene::channel_font`
+画成每面 17×17 的方形灯珠，字形 5×7，较长的名字换行。两种都是略高于表面的 3D 几何：旋转和透视自然跟随所在面，背面的标签由
 实体深度遮挡，前后对象重叠时也由同一个深度缓冲处理，不需要 UI 另造一套遮挡判断。
 
 **增益落在脚印上**：增益是对象除位置之外携带的第二个量，此前只有两档——`METER_FLOOR_GAIN` 之上
@@ -342,7 +347,7 @@ quantum 约 10 ms 而面包屑 40 ms 一颗，所以 `copy_object_pcm` 查出的
 **`PlaybackKey` 语义**：每次写入都盖上 render source 从 `SceneQueueReader` 取到的 key，UI 用
 `DecoderController::playback_key()` 比对，不匹配就当作没有数据（舞台画一间空房间）。seek、换源和
 设备恢复因此自动清场，不需要单独的清空路径——被保留的旧帧仍带着旧 key，同样会被拒。这与 Scene
-FIFO 自己的 key 门是同一套语义，视图不可能显示 stream 已经越过的那段播放的位置。key 变化时轨迹和
+FIFO 自己的 key 门是同一套语义，视图不可能显示 stream 已经越过的那段播放的位置。key 变化时轨迹和响度 bin
 被显式清空：跨过一次 seek 继续连线，会画出一条对象从未走过的路径。
 
 `output_repaint_delay` 在窗口隐藏时把 `Playing` 的轮询从 16 ms 放到 250 ms——运动只在有画面时才需要
@@ -367,7 +372,7 @@ FIFO 自己的 key 门是同一套语义，视图不可能显示 stream 已经�
 保留失败状态和帧位置，拓扑错误由协调器按原有 epoch/seek 流程重建，避免继续显示已经被替换的对象。
 由于预览推进发生在协调器的错误处理之后，新出现的预览错误会请求一次后续逻辑运行；即使解码已到
 EOS、不再轮询 decoder，也能进入恢复流程。已经锁定的同一错误不会反复请求重绘。
-预览向镜像传递全部对象，由镜像执行 20 对象的有界复制并记录超额数量，所以遗漏提示不会被提前截断。
+预览向镜像传递全部对象，由镜像执行最多 22 个对象的有界复制并记录超额数量，所以遗漏提示不会被提前截断。
 
 三条约束：
 
@@ -468,26 +473,14 @@ seek 之后必须把每个仍在响的音从起点重算一遍才能得到同一
 `backend::preview` 也第一次有了用**真实生产者**产出的 Scene 驱动的测试，而不是为断言量身定做的
 fixture。
 
-## 后续里程碑
-
-1. 引入 `MacinDecode-AC4-Core` 的 inspect crate，后台生成只读 bitstream report（已完成）。
-2. 接入 Scene/Decode crate，增加 Windows decode worker 与有界 FIFO（已完成首版）。
-3. 让 Windows Spatial Audio 后端消费 FIFO，并保持另一后端的能力协商契约（已完成首版）。
-4. 增加播放列表切换、连续播放、Play/Pause、欠载诊断与真实文件回归（已完成首版）。
-5. 增加 seek、Windows 设备切换与无重开恢复（已完成）。
-6. 接入 MacinRender SAF 渲染、系统空间输出、软件双耳与头部控制（已实现）。
-7. 接入 OpenJOC 的实验性 E-AC-3 / JOC 解码（已实现）。
-8. 按曲目和渲染配置的响度归一化、批量预测量，以及对象视图视频导出（已实现）。
-9. 扩展到实时 Apple AUSpatialMixer、EAR／HOA 后端，以及物理多声道设备输出。
-
-### 跨帧元数据续接
+## 跨帧元数据续接
 
 `decoder::metadata` 只操作 Player 自有状态。每次连续解码维护逐元素当前值、目标和独立的位置/增益期限，
 在帧首生成剩余渐变事件，再应用该帧的 offset 0 控制；seek 重试、新 epoch、generation 或时间缺口清除历史。
 续接在目标帧裁剪和 FIFO 发布之前完成，预卷中的控制也能正确影响目标位置。三个 Scene 消费者共用同一
 解析器，不持有 Core 类型或第二份 PCM；跟踪策略及诊断仍在实际呈现时刻可见。
 
-### 听者皮肤
+## 听者皮肤
 
 `scene3d::skin` 解码标准 64×64 和旧版 64×32 PNG。现代格式检查双臂底面与侧面的
 透明留白以推断 Steve / Alex，手动体型覆盖按皮肤保存；旧格式固定使用 Steve 并镜像左肢。
@@ -535,7 +528,8 @@ E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，
 
 两份 vendored 代码与 git 依赖固定在同一个 OpenJOC 提交：`vendor/openjoc-api` 复制了上游的绑定分类器，
 播放器在其中为两类已知码流放宽绑定检查（含不透明 `warp=3` 修剪元素的 OAMD，以及带 1,312 样本 OAMD
-偏移的旧版 Flat 7.1），这类绑定在报告里以 **Object binding** 标出；`vendor/openjoc-joc` 通过
+偏移的旧版 Flat 7.1），这类绑定在报告里以 **Object binding** 标出。带偏移的码流按偏移安排对象更新，
+落到下一个访问单元的更新先存在 `Objects::scheduled`，不提前生效；`vendor/openjoc-joc` 通过
 `[patch]` 替换上游重建 crate，启用 `object-pcm` 保留对象 PCM 的完整浮点范围，修改见其 `UPSTREAM.md`。
 升级 OpenJOC 时两份都要从新提交重新复制。
 
@@ -546,9 +540,9 @@ E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，
 
 ## 渲染后端能力探测
 
-播放器的 `SpeakerRenderer` 是系统空间音频的算法偏好，和设备输出模式分开持久化。FFI 层将其映射到 C ABI 的 SAF / Triple Balance 枚举，并使 Scene renderer 与设备使用一致的几何。`probe_player_renderer` 在 null 输出中提交静音对象＋LFE，并等到 worker 完成；创建成功或异步 configure 已入队都不是能力证明。设备线程按三个布局探测，通过 `OnceLock` 发布给 UI，不打开实际设备。
+播放器的 `SpeakerRenderer` 是系统空间音频的算法偏好，和设备输出模式分开持久化。FFI 层将其映射到 C ABI 的 SAF / Triple Balance 枚举，并使 Scene renderer 与设备使用一致的几何。`probe_player_renderer` 在 null 输出中提交静音对象＋LFE，并等到 worker 完成；创建成功或异步 configure 已入队都不是能力证明。`pcm-device-catalog` 线程按 `SpeakerLayout::ALL` 逐个布局探测（Windows 上包括 8.1.4.4），通过 `OnceLock` 发布给 UI，不打开实际设备。
 
-Triple Balance 的 LFE 在原生边界适配为只有 LFE 有信号的完整 7.1.2 bed。补齐声道使用零增益／inactive／无信号 PCM，不进入源签名和可视化；ID 避免与源冲突。三个布局需要双 LFE 合成时 `backend::lfe::fold` 按采样解析源控制再归一化，输出是已带增益的一路 PCM，提交时移除原 LFE 的 ramp／更新，避免二次施加；重试不改变状态。gap 同样保留床 LFE 无位置的语义。Triple Balance 把合并后的 PCM 送入第一个 LFE，即使目标为 22.2 也不复制。此模式不显示 LFE 路由选项。
+Triple Balance 的 LFE 在原生边界适配为只有 LFE 有信号的完整 7.1.2 bed。补齐声道使用零增益／inactive／无信号 PCM，不进入源签名和可视化；ID 避免与源冲突。各布局需要双 LFE 合成时 `backend::lfe::fold` 按采样解析源控制再归一化，输出是已带增益的一路 PCM，提交时移除原 LFE 的 ramp／更新，避免二次施加；重试不改变状态。gap 同样保留床 LFE 无位置的语义。Triple Balance 把合并后的 PCM 送入第一个 LFE，即使目标为 22.2 也不复制。此时设置页的 **LFE 路由** 变灰并写明不适用。
 
 APAC 的完整 7.1.4、9.1.6、22.2 声道布局在解码时随 Scene 配置传递到 ROOM。每路全频信号携带固定音箱标签和原生标称方向，两个低音接口按语义次序使用 LFE1、LFE2。自动坐标映射下，带校准的房间将整套馈送映射到本包的实测音箱位置，并在房间传播前施加逐箱延时、电平和 LFE 滤波。
 
@@ -564,6 +558,9 @@ APAC 的完整 7.1.4、9.1.6、22.2 声道布局在解码时随 Scene 配置传�
 读取本地歌词和图片。队列只持有结果槽的弱引用，已被切歌淘汰且没有导出窗口持有的请求可以直接跳过。
 歌词解析、文件查找和图片解码都在音频回调及 GUI 绘制之外完成。解码封面时一并生成逐级减半的副本（`TrackArtwork::levels`），
 左栏和放大图选用不小于显示尺寸的最小一级，显示面把它们用作同一张纹理的各级，细线画缩小后不会断线。
+扩展名为 `.ttml` 的文件，以及以 `<tt>`、XML 声明或注释开头的文本（包括内嵌歌词）交给 `lyrics::ttml`，它把每个 `p` 投影成与 LRC 相同的
+一行主歌词加可选的第二行文字：`ttml::line` 收集逐字 `span`，`ttml::timing` 解析时间表达式和父子元素的时间窗，
+样式与区域一概忽略。其余文本按 LRC、LRCX 或纯文本解析，下游不区分来源格式。
 解码线程用实际读到的图片原始字节计算与曲库相同的封面键。下一首的曲库封面键匹配时，
 左栏和场景在读取期间只保留图片，不沿用上一首的标题、艺人或歌词。放大缩略图时先显示缓存的副本，
 较大尺寸加载完成后再替换。导出窗口可继续等待打开时的请求，
@@ -640,7 +637,7 @@ HpTF；系统输出测交给系统空间化之前的多声道；Windows 对象�
 `leveling/scheduler.rs` 管理并发：UI 只持有订阅，不持有解码器或渲染器状态；文件身份与缓存探测在渲染预算
 之外完成，所以所有槽都忙时 Fast 仍能立即起播。只有完整缓存键相同的任务共享结果。空闲时最多 4 首、其中
 Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播放缓冲情况降载。`leveling/batch.rs` 实现
-**Manage playlists → Measure loudness**：批次保存路径快照，打开的句柄、线程和订阅都与列表长度无关地有界，
+**管理播放列表 → 测量响度**：批次保存路径快照，打开的句柄、线程和订阅都与列表长度无关地有界，
 见 [PLAYLISTS.md](PLAYLISTS.md)。`tick_leveling` 在 `logic()` 中运行，窗口隐藏或没有输出设备时批量任务照常推进。
 
 ### 视频导出
@@ -649,10 +646,10 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
 `app::export_window` 是导出窗口；它的预览由 `export::preview` 在 `export-preview` 线程上按需、逐样本
 定位生成，只保留最新一次请求，拖动再快也不会积压。
 
-`export::run` 在 `video-export` 线程上执行一次文件事务。点击 **Stop**、关闭导出窗口或再次点击场景顶栏的
+`export::run` 在 `video-export` 线程上执行一次文件事务。点击 **停止**、关闭导出窗口或再次点击场景顶栏的
 **导出** 都会设置当前任务的取消标志。
 
-1. 为双耳音轨勾选 **Normalize clip to −14 LUFS** 后，先用 `offline::walk` 渲染音频。`ebur128` 测量所选片段的
+1. 为双耳音轨勾选 **把片段归一化到 −14 LUFS** 后，先用 `offline::walk` 渲染音频。`ebur128` 测量所选片段的
    综合响度和真峰值。综合响度为有限值时，`normalization_gain` 计算达到 −14 LUFS 所需的增益，并以编码前
    0 dBTP 为真峰值上限。若综合响度非有限（如片段不足 400 ms 或整段低于门限），直接返回单位增益，跳过真峰值限制。
    测量时将立体声写入目标目录的临时缓存，缓存创建或写入失败时在导出阶段重新渲染。
@@ -665,13 +662,23 @@ Room 最多 2 首，播放时降到 2 首和 1 首，再按处理器数量和播
    从外部看时没有朝向可跟，渲染路径与原来相同。整页歌词或专辑页取代场景时也一样：画面里没有这个镜头，听者始终朝前，
    视角和运镜的设置保留。判断在 `composition::Stage::listener_visible`。
 3. 编码在 `video-export-encode` 线程上进行（4 个像素缓冲、16 条消息深度），写入目标目录的
-   `.spatial-export-*` 临时文件，完成后才落到目标路径；未确认替换时不覆盖已有文件，也拒绝与源文件同路径。
+   `.spatial-export-*` 临时文件。只有双耳或不带音轨的 MP4 由 FFmpeg 的 faststart 把 `moov` 移到 `mdat` 前面。
+4. 选了原曲或双轨时，`export::original::mux` 把源文件的压缩音频包原样合进编码好的视频，不解码也不重新编码。它沿用播放器已经打开的
+   媒体句柄，中间文件和结果都在目标目录的 `.spatial-mux-*` 子目录里。开始渲染之前先由 `original::validate` 确认范围是整首、
+   来源不是内置演示，并确认 GPAC 动态库可以加载。
 
-`crates/video-export` 是第三个 `unsafe` 边界：运行时用 `libloading` 加载随包的 FFmpeg LGPL 动态库和由
-`native.c` 编译的 `writer` 垫片，位置是可执行文件旁的 `video-export/`（macOS 包内为
-`Contents/Frameworks/video-export`，开发构建用 Cargo `OUT_DIR` 中的副本）。**External x265** 改为把帧交给
+全部完成后结果才落到目标路径。未确认替换时不覆盖已有文件，也拒绝与源文件同路径。
+
+`export::remux_audio`（`RemuxAudioRequest`）替换已有导出文件的全部音轨，视频流原样复制，HEVC、Dolby Vision RPU 和 ProRes 都不重新编码。
+播放器目前没有调用它的地方，底层的 `remux::replace_audio` 由 `crates/video-export` 的测试覆盖。
+
+`crates/video-export` 在运行时用 `libloading` 加载随包的 FFmpeg LGPL 动态库和由 `native.c` 编译的 `writer` 垫片。
+`remux.rs` 另外加载 `libgpac` 和同样由本仓库编译的 `remux` 垫片，只有原曲、双轨导出和安装检查会用到；GPAC 的会话、进度回调和
+清理是进程全局的，所以由一把锁串行。这些库都在可执行文件旁的 `video-export/`（macOS 包内为
+`Contents/Frameworks/video-export`，开发构建用 Cargo `OUT_DIR` 中的副本）。**外部 x265** 改为把帧交给
 用户指定、带 10-bit `libx265` 的 `ffmpeg` 子进程（`external.rs`）。构建时 `build.rs` 通过
-`scripts/prepare_video_export.py` 下载按 SHA-256 校验的 SDK 发布包，见 [PACKAGING.md](PACKAGING.md)。
+`scripts/prepare_video_export.py` 下载按 SHA-256 校验的 FFmpeg SDK，并通过 `scripts/prepare_gpac.py` 从校验过的源码编译 GPAC，
+见 [PACKAGING.md](PACKAGING.md#视频导出运行时)。
 
 MP4 · HEVC Main 10 和 MOV · ProRes 422 均支持 Rec.709 SDR 与 BT.2020 HLG，默认导出 MP4 SDR。
 MP4 HDR 会先统计整段画面的 LMS 与 RGB 数据，再写入 Dolby Vision 8.4 元数据。MOV HDR 只写 HLG。
@@ -687,8 +694,8 @@ HDR 画面的亮度按元素分开（`export::config::Levels`，存为 `video_ex
 `top = 上限 / max(参考, 当前度量)`。增益从 `min(纸面, top)` 几何上升到 `top`，所以纸面再亮也不会突破元素上限。
 `pack.wgsl` 的 `composite` 按舞台矩形给叠加层选纸面，对电平尖端按填充色做同样的计算。右侧电平表将尖端放在
 仍可见的填充末端，避开红色削波标记。最后在 HDR 下执行 `fit_peak`，某个原色
-超过 Peak 时以不变的亮度换饱和度。度量由 **Highlight roll-off** 决定：Pure hue 用最强原色（此时 `fit_peak` 不起作用），
-True nit 用 BT.709 亮度。`monitor` 与 `pack` 共用 `composite`，所以预览与文件一致。
+超过 Peak 时以不变的亮度换饱和度。度量由 **高光滚降** 决定：**纯色相** 用最强原色（此时 `fit_peak` 不起作用），
+**真实尼特** 用 BT.709 亮度。`monitor` 与 `pack` 共用 `composite`，所以预览与文件一致。
 
 选了 HDR 时，导出窗口的预览按真实亮度显示。`export::monitor` 让窗口通过 `RenderState::hdr` 申请扩展范围表面
 （`Rgba16Float` + `ExtendedSrgbLinear`：macOS 是 EDR，Windows 是 scRGB），两个平台走同一条 wgpu 路径。表面切换只发生在
@@ -707,3 +714,7 @@ True nit 用 BT.709 亮度。`monitor` 与 `pack` 共用 `composite`，所以预
 这个能力来自 `vendor/egui-wgpu`：egui-wgpu 0.36.1 的副本，通过根 `[patch.crates-io]` 用于 eframe，改动都标了
 `player patch`，清单见其 `UPSTREAM.md`。它不在工作区里，`scripts/test_render_determinism.py` 把它列为唯一允许的
 非 Core 补丁。升级 eframe 时要重新打这份补丁。
+
+## 尚未实现
+
+实时 Apple AUSpatialMixer、EAR／HOA 后端，以及物理多声道设备输出。

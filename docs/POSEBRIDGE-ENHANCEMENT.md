@@ -1,6 +1,9 @@
 # 传感器增强验证记录（2026-09-21）
 
-实现固定到 PoseBridge 0.5.0 提交 `b8b6a415ecdff8a0e1f2fdd0979798d80f84ad21`。
+这是一次验证的记录，数字和版本都停在当时，不随代码更新。现在使用的 PoseBridge 版本以根 `Cargo.toml` 的 `rev` 为准，
+行为说明见[手册](manual/posebridge.md#传感器端增强)，实现在 `src/posebridge/enhancement.rs`。
+
+当时的实现固定到 PoseBridge 0.5.0 提交 `b8b6a415ecdff8a0e1f2fdd0979798d80f84ad21`。
 Player 验证代码提交为 `98bf6ecb237adc196fb9c1e3050ef7537ae04e43`。
 RenderCore 提交与音频接口未改动；增强默认关闭。用户此前确认的 20 Hz 普通体验仍是默认基准。
 
@@ -40,5 +43,5 @@ Motion 格式的加速度可显示并参与质量判断，但它缺少设备时�
 
 执行实机验收使用 [PoseBridge 的配置恢复与回读验收工具](https://github.com/SakuzyPeng/PoseBridge/blob/b8b6a415ecdff8a0e1f2fdd0979798d80f84ad21/docs/motion.md)。
 每轮先读取原配置，结束／失败后恢复并核验；不校准、归零或 Flash 保存。尚未进行本次增强开／关的实听，
-应固定同一 A4 格式、20 Hz、平滑和音频输出链路，仅切换 头部追踪页中的增强追踪。
+应固定同一 A4 格式、20 Hz、平滑和音频输出链路，仅切换头部追踪页中的 **增强追踪**。
 此前“20 Hz 足够灵敏”的主观反馈不作为新算法收益的验收结果。

@@ -1,4 +1,4 @@
-"""Regression checks for diagram text ownership and browser discovery.
+"""Regression checks for diagram text ownership, translation and browser discovery.
 
 Node runs the actual DOM probe against measured text fixtures; no browser or
 display is needed. Font measurement itself remains the browser's job.
@@ -12,9 +12,11 @@ from contextlib import chdir
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -153,6 +155,58 @@ class BrowserDiscoveryTests(unittest.TestCase):
                 patch.object(checker.subprocess, "run", side_effect=AssertionError("no external which")):
             with self.assertRaisesRegex(SystemExit, "--browser PATH"):
                 checker.chrome()
+
+
+class TranslationTests(unittest.TestCase):
+    """Every picture exists in both languages and no Chinese label is left over."""
+
+    def test_custom_scene_output_keeps_both_languages(self):
+        script = Path(__file__).with_name("generate-readme-scene.py")
+        for name, translated in [("scene.SVG", "scene.zh.svg"), ("scene", "scene.zh.svg"),
+                                 ("a.svg.test.svg", "a.svg.test.zh.svg")]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / name
+                subprocess.run([sys.executable, script, "--unoptimized", "--output", path],
+                               check=True, capture_output=True)
+                self.assertIn("Object scene", path.read_text(encoding="utf-8"))
+                self.assertIn("对象场景", path.with_name(translated).read_text(encoding="utf-8"))
+
+    def test_published_diagrams_keep_their_labels_languages_and_panels(self):
+        spec = importlib.util.spec_from_file_location(
+            "readme_diagrams", Path(__file__).with_name("generate-readme-diagrams.py"))
+        diagrams = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(diagrams)
+        words, used = diagrams.words, set()
+        lookup = words.label
+
+        def record(english):
+            used.add(english)
+            return lookup(english)
+
+        for language in words.LANGUAGES:
+            with words.speaking(language), patch.object(words, "label", side_effect=record):
+                pictures = {"spatial-orbit.svg": diagrams.scene.build()}
+                pictures.update(build() for build in diagrams.BUILDERS.values())
+            for name, svg in pictures.items():
+                with self.subTest(picture=name, language=language):
+                    path = checker.ROOT / "assets/readme" / words.filename(name, language)
+                    source = ElementTree.fromstring(svg)
+                    published = ElementTree.parse(path).getroot()
+                    self.assertEqual(published.get("role"), "img")
+                    self.assertEqual(source.get("lang"), "zh-CN" if language == "zh" else None)
+                    self.assertEqual(published.get("lang"), source.get("lang"))
+                    for tag in ("title", "desc", "text"):
+                        self.assertEqual([t.text for t in published.findall(f".//{{*}}{tag}")],
+                                         [t.text for t in source.findall(f".//{{*}}{tag}")])
+                    self.assertEqual(self.panels(published), self.panels(source))
+        self.assertEqual(set(words.LABELS) - used, set())
+
+    @staticmethod
+    def panels(root):
+        # Match the rectangles the DOM probe uses to assign text to panels.
+        return sorted(tuple(float(r.get(k, 0)) for k in ("x", "y", "width", "height"))
+                      for r in root.findall(".//{*}rect")
+                      if float(r.get("width", 0)) > 120 and float(r.get("height", 0)) > 40)
 
 
 class BrowserInvocationTests(unittest.TestCase):

@@ -4,7 +4,7 @@ Windows 发布当前用户 MSI，程序载荷是一个自包含 EXE，加上它�
 
 Windows 程序安装到 `%LOCALAPPDATA%\Programs\MacinDecode Spatial Player`。Rust 与全部自建 C/C++ 库使用静态 CRT；MacinRender（含 Rust 数值内核）和 SQLite 编入主程序。macOS 渲染和头追代码同样静态链接，Accelerate、CoreMotion 等系统框架继续动态链接。用户数据库、播放列表、设置及自定义 SOFA 的存储格式不变。
 
-Windows 每次构建生成新的 ProductCode，保留固定 UpgradeCode 和组件身份（改名时的一次例外见下节）；即使版本号相同，新 MSI 也能在事务内替换之前的预览构建，不要求先手动卸载。相同版本之间不区分构建先后，较低的 X.Y.Z 仍禁止覆盖较高版本；正式发布仍应递增版本号。再次打开同一份 MSI 会提供修复／卸载入口。安装界面包含准备、执行进度和完成页面，执行进度订阅 Windows Installer 的实际事件，并显示删除文件、快捷方式、注册信息等阶段；单文件载荷的进度可能跳跃，不代表剩余时间。
+Windows 每次构建生成新的 ProductCode，保留固定 UpgradeCode 和组件身份（改名时的一次例外见下节）；即使版本号相同，新 MSI 也能在事务内替换之前的预览构建，不要求先手动卸载。相同版本之间不区分构建先后，较低的 X.Y.Z 仍禁止覆盖较高版本；正式发布仍应递增版本号。再次打开同一份 MSI 会提供修复／卸载入口。安装界面包含准备、执行进度和完成页面，执行进度订阅 Windows Installer 的实际事件，并显示删除文件、快捷方式、注册信息等阶段；载荷只有一个 EXE 和几份导出动态库，进度可能跳跃，不代表剩余时间。
 
 ## 改名后的身份
 
@@ -32,13 +32,13 @@ python scripts/package.py --target x86_64-pc-windows-msvc
 python3 scripts/package.py --target aarch64-apple-darwin
 ```
 
-脚本为完整默认 feature 准备构建输入：从锁定的 Core 提交取得并生成 ETSI 规范表，由 Cargo 从锁定的 MacinRender 提交构建 C ABI（`mradm-capi`）及其 C/C++ 岛，并检出同一提交供取许可证原文；`crates/video-export` 的构建脚本取得按 SHA-256 校验的导出 SDK；OpenJOC 由 Cargo 从锁定的 git 提交取得，不需要额外输入。使用仓库固定的 Rust 1.98；生产构建不再需要 OpenBLAS、LAPACKE、Boost 或仅为旧 SDK 下载的 LLVM。规范表与源码位于被忽略的 `.ci-inputs/`，不作为发布资产。
+脚本为完整默认 feature 准备构建输入：从锁定的 Core 提交取得并生成 ETSI 规范表，由 Cargo 从锁定的 MacinRender 提交构建 C ABI（`mradm-capi`）及其 C/C++ 岛，并检出同一提交供取许可证原文；`crates/video-export` 的构建脚本取得按 SHA-256 校验的 FFmpeg SDK，并从同样校验过的源码编译 GPAC；OpenJOC 由 Cargo 从锁定的 git 提交取得，不需要额外输入。使用仓库固定的 Rust 1.98。规范表与源码位于被忽略的 `.ci-inputs/`，不作为发布资产。
 
 已有合法输入可通过 `MACINDECODE_AC4_SPEC_DIR`、`MACINRENDER_SOURCE_DIR` 指定。CI 使用锁定输入；本地覆盖只适合开发，构建清单会记录实际原生提交；它必须与 `MACINRENDER_SOURCE_DIR` 的提交相同，否则打包失败。
 
-许可报告包括 Rust 依赖、播放器 MIT 许可、Noto CJK 字体、MacinRender 原生第三方许可，以及 FFmpeg 导出运行时的 LGPL 声明与对应源码地址，并内嵌于 About 页面。OpenJOC 的七个 crate（含 `vendor/` 下的两份副本）必须以 Apache-2.0 出现在 cargo-about 报告中，缺任何一个打包即失败。图标沿用 `assets/icons/`，不另建一套品牌资源。
+许可报告包括 Rust 依赖、播放器 MIT 许可、Noto CJK 与 Fusion Pixel 字体、APAC 的代码与数值表声明、SQLite、MacinRender 原生第三方许可，以及 FFmpeg 和 GPAC 的 LGPL 声明与对应源码地址，并内嵌于 **设置 → 关于**。OpenJOC 的七个 crate（含 `vendor/` 下的两份副本）必须以 Apache-2.0 出现在 cargo-about 报告中，缺任何一个打包即失败。图标沿用 `assets/icons/`，不另建一套品牌资源。
 
-打包工具与稳定许可输入放在 `.ci-tools/`，避免 Cargo 缓存清理破坏 .NET 工具结构。Core 的 Rust crate 与播放器同一个 Cargo 依赖图，其许可由 cargo-about 一并列出；原生许可 bundle 覆盖岛的 C/C++ 第三方库。打包后解包核对文件和哈希，再搬移完整程序载荷运行 SQLite/设置检查、VBAP／内置双耳渲染的实际 Scene 提交、播放进度及图形窗口。分别采集原生渲染与窗口初始化的加载证据，只允许系统组件、显卡驱动和[视频导出运行时](#视频导出运行时)清单内的随包动态库。检查通过才输出 `dist/` 的安装包、校验和和构建清单。失败日志保存在 `target/packaging-failures/`。
+打包工具与稳定许可输入放在 `.ci-tools/`，避免 Cargo 缓存清理破坏 .NET 工具结构。Core 的 Rust crate 与播放器同一个 Cargo 依赖图，其许可由 cargo-about 一并列出；原生许可 bundle 覆盖岛的 C/C++ 第三方库。打包后解包核对文件和哈希，再搬移完整程序载荷运行 SQLite/设置检查、各渲染器的实际 Scene 提交与播放进度（SAF VBAP、SAF 双耳、7.1.4／9.1.6／22.2 的 Triple Balance、内置房间）及图形窗口。分别采集原生渲染与窗口初始化的加载证据，只允许系统组件、显卡驱动和[视频导出运行时](#视频导出运行时)清单内的随包动态库。检查通过才输出 `dist/` 的安装包、校验和和构建清单。失败日志保存在 `target/packaging-failures/`。
 
 ## CI 与发布
 
@@ -50,9 +50,9 @@ AC-4 规范表随固定 Core 提交缓存，复用前核对提交号和三个表
 
 许可证工具 `cargo-about` 按运行器平台、目标架构和脚本中的锁定版本独立缓存，版本校验通过后立即保存，不等待播放器构建结束。缓存只包含工具二进制，许可证清单每次重新生成。工具准备单列为 CI 步骤，避免其首次编译时间混入安装包构建。
 
-PR、main 推送和手动执行使用同一 Windows x64 / macOS ARM64 矩阵，运行 workspace 测试、Clippy、打包回归、完整构建、窗口与安装生命周期检查。硬件和真实媒体测试仍按原文档单独运行，不用空输出测试替代实际听验。
+PR、main 推送和手动执行使用同一 Windows x64 / macOS ARM64 矩阵，运行格式检查、workspace 测试、工作区外的 `vendor/egui-wgpu` 测试、Clippy、`scripts/test_*.py` 打包回归、完整构建、窗口与安装生命周期检查。硬件和真实媒体测试仍按原文档单独运行，不用空输出测试替代实际听验。
 
-Core 源码及其 Rust 构建目录随当前原生提交缓存；不再维护独立的 OpenBLAS SDK 缓存。发布清单以 `native_numerics` 记录当前数值后端，静态库和系统依赖的运行时核验继续执行。
+Core 源码及其 Rust 构建目录随当前原生提交缓存。发布清单以 `native_numerics` 记录当前数值后端，静态库和系统依赖的运行时核验继续执行。
 
 Windows 打包回归还使用独立产品 GUID、注册表键和临时安装目录复现同版本重打包的 1638 错误，并验证旧标识迁移、同版本内容替换、同包重开、修复、跨版本升级、禁止降级和卸载。实际应用的 CI 生命周期检查另外覆盖同版本替换后的用户数据保留。静默安装测试不能替代交互界面的人工验收。
 
@@ -91,8 +91,8 @@ HEVC Main 10 编码器、`ffmpeg` 和 `ffprobe` 的机器上单独运行
 
 ## 静态链接边界
 
-播放器直接使用固定版本的 C ABI，FFI 仍封装在独立 crate，主程序禁止 unsafe。`mradm-islands-sys` 的链接清单提供有序的传递链接输入；构建脚本审计清单，拒绝 DLL 导入库和第三方动态库（导出运行时不在链接清单内，由 `libloading` 在运行时按需加载），最终安装包再检查 PE 普通／延迟导入或 Mach-O 架构、依赖及签名。头追探针仅创建和销毁控制对象，不调用采样，也不请求运动权限。
+播放器直接使用固定版本的 C ABI，FFI 仍封装在独立 crate，主程序禁止 unsafe。`mradm-islands-sys` 的链接清单提供有序的传递链接输入；构建脚本审计清单，拒绝 DLL 导入库和第三方动态库（导出运行时不在链接清单内，由 `libloading` 在运行时按需加载），最终安装包再检查 PE 普通／延迟导入或 Mach-O 架构、依赖及签名。安装检查（`--check-install`）用空输出渲染，不打开音频设备，也不采集头追或请求运动权限。
 
 `python scripts/package-player.py` 保留独立程序载荷的打包入口，自动嵌入许可并执行相同的依赖和运行检查，构建清单放在载荷外侧。正式安装包仍使用 `scripts/package.py`，生成 MSI／PKG、SHA-256 和含静态构建信息的清单。
 
-默认功能从公开 HTTPS Git 地址获取锁定提交的 posebridge-core，无需新增凭据。传感器库静态编入播放器；macOS Info.plist 包含 NSBluetoothAlwaysUsageDescription，启动/安装检查不扫描设备。新依赖纳入 About 许可报告；不添加 PoseBridge CLI 或 DLL。
+默认功能从公开 HTTPS Git 地址获取锁定提交的 posebridge-core，无需新增凭据。传感器库静态编入播放器；macOS Info.plist 包含 NSBluetoothAlwaysUsageDescription，启动/安装检查不扫描设备。它的许可纳入关于页的许可报告；不添加 PoseBridge CLI 或 DLL。

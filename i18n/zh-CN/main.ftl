@@ -32,7 +32,7 @@ mode-software-binaural-short = 软件双耳
 ## 左侧来源栏。
 
 sidebar-source = 来源
-sidebar-bitstream-info = 位流信息
+sidebar-bitstream-info = 码流信息
 sidebar-loading-playlist = 正在载入播放列表…
 sidebar-retry = 重试
 

@@ -6,7 +6,7 @@
 - `app-windows.svg`：直角方块外形，Windows 和 Linux 窗口使用这一版。
 - `app-macos.icns`：16–1024 px 的 macOS 图标，打包为 `Resources/app.icns`。
 - `app-windows.ico`：16、20、24、32、40、48、64、96、128、256 px，由 `windows.rc` 嵌入 Windows 可执行文件。
-- 两份 256 px PNG：编译进程序，供主窗口和独立详情、诊断窗口使用。
+- 两份 256 px PNG：编译进程序，供主窗口和码流详情窗口使用。
 
 应用内导航栏和「关于」页由 `src/app_icon.rs` 直接绘制同一套 16×16 陶橙色块、半格边缘明暗和阶梯形播放符号。变更色块时请同步两份 SVG 和绘制代码，单元测试会逐格核对。
 

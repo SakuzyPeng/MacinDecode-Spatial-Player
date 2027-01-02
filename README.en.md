@@ -5,7 +5,7 @@
 A desktop app for **opening, inspecting and playing AC-4, APAC and E-AC-3 spatial audio files**. It brings its
 own AC-4 and APAC decoders and includes OpenJOC as an experimental third-party E-AC-3 decoder. It sends decoded audio
 objects to system spatial audio or to a software binaural renderer, while drawing those objects live
-in a 3D scene in the middle of the window.
+in a 3D scene.
 
 The project used to be called **MacinDecode AC-4 Player**; it was renamed once it stopped playing only
 AC-4. Your playlists and settings come along on first launch — see
@@ -35,66 +35,43 @@ telling you and what each setting does, see the [user manual](docs/MANUAL.en.md)
 - [Documentation](#documentation)
 - [License](#license)
 
-Default builds include [PoseBridge BLE/USB head tracking and device controls](docs/MANUAL.en.md#posebridge-sensors)
-and can receive [OSC `/ypr` from external trackers](docs/MANUAL.en.md#osc-head-tracking).
-
 ## What you can do with it
 
-- **Play immersive AC-4 and APAC multichannel.** Windows uses spatial-audio object passthrough, macOS uses system spatial
-  audio, and both platforms can switch to software binaural rendering over ordinary headphones.
+- **Play AC-4, APAC and E-AC-3 spatial audio.** Windows uses spatial-audio object passthrough, macOS uses
+  system spatial audio, and both platforms can switch to software binaural rendering over ordinary headphones.
 - **See what is inside a file.** Container, presentation, object count, LFE channel, bit rate and
   more — no playback required.
-- **Keep several playlists.** Create, rename, reorder, drag, copy or move items between lists. Close
-  the app and it comes back to the same track and position, paused.
-- **Browse the library by album, song and artist.** Tags and covers come from the files; compilations,
-  discs and same-named albums are grouped by rule. Each file has its own row. Compare versions,
-  manage copies and add a selection to a playlist.
-- **Fix tags and keep favourites.** Correct a wrong or missing tag in the player; the edit lives in the
-  library and the audio file is never written. Songs, albums and artists can be favourites. Both survive
-  renaming and moving the files. See the [manual](docs/MANUAL.en.md#edit-info).
-- **Watch the scene in 3D.** Follow each audio object from any angle. Click **Meters** to open the meter bank.
-  One dBFS / LUFS-M switch controls the scene and meter readings for all objects and LFE channel 0.
-- **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one click, so you can
-  tell a file problem from a device problem.
-- **Play the built-in demo.** Click the **Built-in demo** tile on the Albums page and something is playing without a file of
-  any kind — immersive AC-4 material is hard to come by. It loops by default, supports pause and
-  playing once, and restores your file's saved position paused when stopped. It is synthesised in
-  real time and never passes through the decoder, so it exercises the output path but says nothing
-  about decoding; see [the manual](docs/MANUAL.en.md#the-built-in-demo).
-- **Use it in English or Simplified Chinese.** The interface follows your system language by default.
-  You can switch languages without restarting. See [Interface language](docs/MANUAL.en.md#interface-language).
+- **Watch the scene in 3D.** Follow each audio object from any angle, or
+  [look out from where the listener is](docs/manual/scene.en.md#the-listeners-view).
+- **Keep a library.** Browse and search by album, song and artist, with a row for each encoding of a song.
+  [Fix a wrong tag](docs/manual/window.en.md#edit-info) in the player; edits and favourites live in the library and the
+  audio files are never written.
+- **Use playlists and a queue.** Create, order, drag, copy or move items between lists, and change
+  [the queue](docs/manual/window.en.md#the-queue) while you listen. Close the app and it comes back to the same track and
+  position, paused.
+- **See lyrics and covers.** Timed lyrics, translations and artwork appear below the scene, on a 3D screen or on a
+  page of their own. See [Lyrics and covers](docs/manual/lyrics.en.md).
+- **Track your head.** AirPods on macOS, [PoseBridge Bluetooth or USB sensors](docs/manual/posebridge.en.md),
+  and any tracker that sends [OSC `/ypr`](docs/manual/head-tracking.en.md#osc-head-tracking).
+- **Even out loudness between tracks.** Off by default. See
+  [Loudness normalization](docs/manual/playback.en.md#loudness-normalization).
+- **Export video.** Render the 3D scene with a binaural track to MP4 or MOV, in SDR or HDR. See
+  [Exporting the object view](docs/manual/export.en.md).
+- **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one
+  click, so you can tell a file problem from a device problem.
+- **Play the built-in demo.** Immersive AC-4 material is hard to come by. Play the built-in demo from the
+  Albums page and there is something to watch and hear. It is [synthesised live](docs/manual/demo.en.md)
+  and never passes through the decoder.
+- **Use it in English or Simplified Chinese.** The interface follows your system language until you
+  [choose one](docs/manual/window.en.md#interface-language).
 
-Supported files include ordinary MP4/M4A with AC-4, APAC or E-AC-3, raw AC-4, raw E-AC-3 and APAC CAF. AC-4 playback supports **Full A-JOC** objects, native stereo, 5.1 and 5.1.4 beds supported by Core, and the compatible stereo mix of IMS.
-APAC supports mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 with frame-exact seeking; HOA playback is not yet supported.
-System spatial audio follows the discrete input layout. A 22.2 track uses 22.2 automatically, with both LFE channels kept separate on macOS.
-See [APAC multichannel playback](docs/MANUAL.en.md#apac-multichannel-playback).
+Supported formats:
 
-**Experimental third-party E-AC-3 playback** uses [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/7354e9c354b3032c59bb9d45c79bc035f19d639b). Playback status and track details show the selected mode. Supported 48 kHz JOC tracks play as reconstructed objects with separate LFE. The player relaxes object binding checks for two known cases. One requires an opaque `warp=3` trim element and a proper subset of the deviations in OpenJOC's compatibility profile. The other is a legacy Flat 7.1 presentation with a 1,312-sample OAMD offset. The decoder uses that offset to schedule object updates in the current or following access unit. The **Object binding** field in Details marks the binding as player-relaxed and reports that OpenJOC has not validated the mapping from reconstructed PCM rows to OAMD dynamic objects. Ordinary E-AC-3 plays as channels. If the first access unit cannot bind JOC objects, the entire track plays its independent I0 presentation (usually 5.1), with the reason shown in Details. A later decoder failure reports the access unit and time. Channel and I0 seeks warm the filters with the preceding access unit. JOC object playback can also start near the target when consecutive packets fully update the objects. For inherited mixing coefficients or ramps spanning frames, the player restores an in-memory checkpoint. A first seek beyond the indexed region can take longer. The [user manual](docs/MANUAL.en.md#e-ac-3-playback-experimental-third-party) explains the three playback modes.
-
-For object audio, choose SAF VBAP or Triple Balance under **Speakers → Speaker renderer** in system spatial mode. With either renderer, use **Speaker layout** to select 7.1.4, 9.1.6 or 22.2. Windows also offers 8.1.4.4 when the default endpoint has all 17 static speakers. The default layout remains 7.1.4. See the [input and LFE limits](docs/MANUAL.en.md#speaker-renderer).
-
-## Lyrics and covers
-
-Play a track with lyrics to see the current line and its translation below the scene. Click **Lyrics** in the scene toolbar
-to switch to a 3D screen, a lyric wall or a lyrics-only page and adjust appearance and timing in the side panel.
-Drop an LRC, LRCX, [TTML](docs/examples/cues.ttml) or plain text file onto the stage to link it to the current track.
-Video export can include both lyrics and artwork.
-See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
-
-## Exporting the object view
-
-Open a track or the built-in demo and choose **Export** in the scene toolbar. Drag and zoom the preview, then trim the range. Use **Scene** for framing, **Color & HDR** for brightness and **Output** for format and audio presets. Export runs offline in the background. Keep the export window open until it finishes. Closing the window or clicking **Stop** in the footer cancels the export.
-
-| Video format | Color | Binaural audio options |
-|---|---|---|
-| MP4 · HEVC Main 10 | Rec.709 SDR or Dolby Vision 8.4 · HLG | AAC 320 kb/s, 24-bit ALAC, 24-bit FLAC |
-| MOV · ProRes 422 | Rec.709 SDR or BT.2020 HLG | AAC 320 kb/s, 24-bit ALAC |
-
-Under **Output → Audio track**, choose **Binaural** or **Video only**. For a full track, **Original** copies the source audio without re-encoding and **Dual** includes both tracks. Set their order and choose the default track independently. **Clip** and the built-in demo offer only **Binaural** and **Video only**.
-
-The default is MP4 in SDR. Select HDR to adjust highlight brightness under **Peak**. The Room or SAF HRTF setting supplies the binaural mix. Headphone HpTF is off by default. HEVC uses an available hardware encoder or an external FFmpeg with 10-bit libx265. The installers include the GPAC and FFmpeg libraries. Source builds verify the GPAC source and the prebuilt FFmpeg SDK against pinned SHA-256 hashes. [Export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3)
-
-Every option is described in the [user manual](docs/MANUAL.en.md#exporting-the-object-view).
+| Codec | Files | What plays |
+| --- | --- | --- |
+| AC-4 | `.m4a`, `.mp4`, `.ac4` | Full A-JOC objects, stereo, 5.1 and 5.1.4 channel beds, and the compatible stereo mix of IMS |
+| [APAC](docs/manual/formats.en.md#apac-multichannel-playback) | `.m4a`, `.mp4`, `.caf` | Mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 |
+| [E-AC-3](docs/manual/formats.en.md#e-ac-3-playback-experimental-third-party) (experimental, third-party) | `.m4a`, `.mp4`, `.ec3`, `.eac3` | JOC objects and ordinary channels |
 
 ## Getting the app
 
@@ -135,42 +112,24 @@ the checksum and build information attachments do not need to be installed. You 
 
 ## Five steps to your first playback
 
-1. Launch the app. No AC-4 or APAC file to hand? Click the **Built-in demo** tile on the Albums page and
-   there is immediately something to look at and listen to.
+1. Launch the app. No file to hand? Click **Play the demo** on the Albums page and there is something to watch
+   and hear at once. Once the library has albums, the demo is the first tile on the wall.
 2. Click **Add folder…** on the Albums page to scan a folder into the library, or **Add files** on the
    Playlists page, or drag files onto the window.
-3. The navigation rail on the left switches between albums, songs, artists, playlists and search. In a song
-   table, **single-click** selects and **double-click** plays from that song. Right-click and choose **Play next**
-   to place the selection after the current song. Drag songs in [the queue](docs/MANUAL.en.md#the-queue) to
-   reorder them. **New playlist** and **Manage playlists** on the Playlists page create, rename, order and delete lists.
-4. Choose a playback mode on the **Settings** page, and an output device in the playback bar's device cell.
-5. Press Space to play or pause. Jump back or forward 5 seconds with `J` or `L`, or click **−5** or **+5** in the playback bar.
-   [Change the keys](docs/MANUAL.en.md#keyboard-shortcuts) under **Settings → Shortcuts**.
-   Click the thumbnail on its left to open the **stage** and its 3D scene.
-   macOS and Windows also support [headset and system media controls](docs/MANUAL.en.md#system-media-controls).
+3. The navigation rail on the left switches between albums, songs, artists, playlists, search and favourites. In a
+   song table, **single-click** selects and **double-click** plays from that song. Right-click for **Play next** and
+   other actions.
+4. Choose a [playback mode](#choosing-a-playback-mode) on the **Settings** page, and an output device in the
+   playback bar's device cell.
+5. Press Space to play or pause, and `J` or `L` to jump back or forward 5 seconds. Click the thumbnail on the left of
+   the playback bar to open the **stage** and its 3D scene. Drag to orbit, `Shift` + drag to pan, scroll to zoom.
 
-In the **Loudness** row of the playback bar, choose **Wait** to measure before playback
-or **Fast** to listen immediately and fade in the gain when ready. Both target −18 LUFS and
-reuse whole-track measurements for each output configuration. To scan a playlist in advance,
-use **Manage playlists → Measure loudness**. [How the first scan and playback paths work](docs/MANUAL.en.md#loudness-normalization)
-
-Drag in the 3D scene on the **stage** to orbit. The view stays where you release it.
-Use `Shift` + drag to pan and scroll to zoom. Select `ISO` / `TOP` / `BACK` / `SIDE` in the scene toolbar
-for a preset view or `RESET` to restore the default view; `ORTHO` / `PERSP` switches the projection. Where the
-toolbar has no room, they are in the **...** menu. In `POV`, the camera follows your head during tracking.
-Drag to adjust just the view. In Manual, dragging turns the view and sound together. Both stay where you let go.
-[The listener's view](docs/MANUAL.en.md#the-listeners-view)
-The scene draws at most 22 objects at once and says at the bottom left how many it left out.
-
-Under **Settings → Visual & Stage**, **Dynamic footprints and trails (LVL)** and **Level nameplates**
-have separate switches. By default, footprint cores and trail dots respond to the measured level
-and the numbers above the cubes stay hidden. Element labels and silent-object fading start on,
-and the meter bank starts off. The player remembers each choice. Learn how to read the displays in the
-[manual](docs/MANUAL.en.md#visual-settings).
-
-On the stage, choose **Queue**, **Bitstream details** or **Diagnostics** to switch tracks or inspect playback
-in the sidebar. Press the same button again or press `Esc` to return to the large cover. Bitstream details
-can also open in a separate window. On the playlists page, **Bitstream details** opens a window for the selected file.
+From here the manual takes over: [keyboard shortcuts](docs/manual/window.en.md#keyboard-shortcuts) ·
+[the stage](docs/manual/window.en.md#the-stage) ·
+[the cubes and rings in the scene](docs/manual/scene.en.md) ·
+[visual settings](docs/manual/scene.en.md#visual-settings) ·
+[lyrics](docs/manual/lyrics.en.md) ·
+[headphone compensation](docs/manual/headphones.en.md).
 
 ## Choosing a playback mode
 
@@ -182,19 +141,18 @@ live and do not interrupt decoding of the current track.
 | Mode | Available on | What it does |
 | --- | --- | --- |
 | **Automatic** (default) | all | Object passthrough on Windows, system spatial audio on macOS |
-| **Windows object passthrough** | Windows | Sends objects or discrete channels to Windows Spatial Audio. When dynamic slots run short, discrete channels use matching static speakers |
-| **System spatial audio** | macOS / Windows | Discrete channels follow the input layout. Object audio uses the selected speaker bed. 7.1.4 and SAF VBAP by default. Triple Balance is the alternative |
-| **Software binaural** | macOS / Windows | SAF HRTF uses SADIE II D1 by default and accepts a personal SOFA. Room uses the built-in Balanced reference listening room v1 or an imported package and can load a multi-distance SOFA file directly. Objects can sound directly in the room or be mixed to 7.1.4, 9.1.6 or 22.2 virtual speakers first. It automatically resamples audio to the room’s rate when needed. |
+| **Windows object passthrough** | Windows | Hands objects or channels straight to Windows Spatial Audio. [Needs a capable device](#what-windows-spatial-audio-needs) |
+| **System spatial audio** | macOS / Windows | Renders a multichannel speaker bed such as 7.1.4 and hands it to the system's spatial audio |
+| **Software binaural** | macOS / Windows | Renders for headphones inside the player, over any ordinary stereo pair. Use your own HRTF (SOFA), or place the sound in a modelled listening room |
 
 **Not sure which to pick?** To check that a file plays at all, switch to **Software binaural**: it only
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
-can offer. Windows object passthrough does have hard device requirements — see
-[the next section](#what-windows-spatial-audio-needs).
+can offer.
 
-Bed layouts and 22.2's LFE handling, the macOS Control Center Dolby Atmos label, custom HRTFs (SOFA),
-headphone compensation (HpTF) with its Bass and Tilt knobs and band-for-band check, per-object head
-tracking and listener orientation are all in the
-[manual](docs/MANUAL.en.md#playback-modes).
+Each mode is described in the [manual](docs/manual/playback.en.md): speaker layouts and renderers, the macOS
+Control Center Dolby Atmos label, custom HRTFs and the room renderer.
+[Headphone compensation](docs/manual/headphones.en.md) and [head tracking](docs/manual/head-tracking.en.md) have pages of
+their own.
 
 ## Platform support
 
@@ -205,6 +163,7 @@ tracking and listener orientation are all in the
 | Playback | passthrough / system spatial / binaural | system spatial / binaural | ❌ |
 | 3D scene | ✅ | ✅ | ✅ (silent preview on the real timeline) |
 | Head tracking | OSC, PoseBridge BLE/USB or manual | OSC, PoseBridge BLE/USB, AirPods (in a proper `.app`) or manual | — |
+| Video export | ✅ | ✅ | ❌ |
 
 Keep Windows 11 up to date for fuller spatial audio support. Windows 10's spatial audio limits are
 described in the next section.
@@ -224,10 +183,8 @@ Windows spatial sound format offers:
 - **AC-4 L4** needs 20 objects: on those paths that requires an updated Windows 11 — earlier
   versions provide only 16. The Dolby Atmos home theater (HDMI) path offers 20 on earlier versions
   too.
-- **Discrete audio** normally uses one dynamic object per main channel. If there are too few slots,
-  the player assigns matching channels to static speakers. With a 7.1.4 static bed, APAC 7.1.4, 9.1.6
-  and 22.2 can use 0, 4 and 11 dynamic objects respectively. The player pauses head tracking for the
-  whole layout while any main channel uses a static speaker. LFE stays separate.
+- **Channel programmes** such as APAC 7.1.4 or 22.2 use one dynamic object per channel. When there are too few, the
+  player borrows the device's static speaker positions. See the [manual](docs/manual/formats.en.md#apac-multichannel-playback).
 - Dolby Atmos requires **Dolby Access** to be installed and the matching spatial sound format enabled
   in Windows. The Windows Spatial Audio API itself does not mandate Dolby Atmos.
 
@@ -245,7 +202,7 @@ the device. Windows object passthrough needs a device with enough dynamic-object
 To check the file itself first, switch to **Software binaural** — it only needs ordinary headphones.
 
 **Why is the timeline greyed out?**
-For APAC, you can drag as soon as the duration appears. The player builds checkpoints in the
+For APAC and E-AC-3, you can drag as soon as the duration appears. The player builds checkpoints in the
 background. The first jump beyond those checkpoints may take a moment to produce audio.
 For AC-4, playback can start during indexing. The timeline becomes available once the scan
 finishes and finds a safe seek point.
@@ -301,24 +258,18 @@ current track — the app keeps using the file handle it already opened.
 
 ## Known limits
 
-- **Loudness normalization is off by default.** The player skips bitstream dynamic range control (DRC),
-  dialogue enhancement and extra downmixing. E-AC-3 channels, JOC objects and I0 compatibility
-  playback all ignore dialogue normalization (`dialnorm`). Authored object gains are preserved.
-- AC-4 playback depends on Core supporting the presentation’s coding tools and layout. IMS plays its compatible stereo mix.
-- **APAC HOA does not play yet**, though it can be inspected.
-- **APAC BWE2 is not decoded yet**: APAC Core v0.4.0's default build has no BWE2 numerical restoration
-  (the LSF tables it needs are not distributed with the source), so a file with active BWE2 frames fails
-  to decode with `bwe2-unavailable`.
-- **Triple Balance** needs 48 kHz input when an LFE is present or the output is 22.2. Dual-LFE object audio automatically folds onto one LFE bus for every supported layout. Discrete programmes automatically use direct channel routing.
-- **Seeking has prerequisites:** MP4/M4A needs a container sync sample *and* Full random access as
-  reported by the decoder; raw `.ac4` needs sync-frame ranges plus Full random access.
-- A raw `.ac4` stream that changes sample rate mid-file stops safely with an error rather than
-  guessing a timeline across rates.
-- MP4 `moov` metadata is capped at 64 MiB and a single packet at roughly 16 MiB; going over is a
-  clear error rather than an allocation.
-- The 3D scene draws at most 22 objects at a time.
+- Some AC-4 coding tools and layouts are not supported yet. Such a file does not play, but it can be inspected.
+  IMS plays its compatible stereo mix.
+- APAC HOA does not play yet, and APAC files that use BWE2 cannot be decoded yet. See the
+  [manual](docs/manual/formats.en.md#apac-multichannel-playback).
+- E-AC-3 plays through an experimental third-party decoder. A JOC file that cannot play as objects plays as channels,
+  and [Bitstream details says why](docs/manual/formats.en.md#e-ac-3-playback-experimental-third-party).
+- The player applies no bitstream dynamic range control (DRC), dialogue enhancement, dialogue normalization
+  (`dialnorm`) or extra downmixing.
+- A few files have no safe seek point, so their timeline cannot be dragged. Limits on file size and structure are in
+  the [manual](docs/manual/formats.en.md#file-limits).
+- The 3D scene draws at most 22 objects at a time. The others still play.
 - The spatial result ultimately depends on the content, the OS settings and the output device.
-  Software binaural works with any ordinary stereo device.
 
 ## Building from source
 
@@ -328,9 +279,10 @@ current track — the app keeps using the file handle it already opened.
 - **Python 3.11+** — to prepare build inputs (the Windows MSI inspection needs 3.12).
 - **CMake and a C++20 toolchain** — on macOS and Windows, Cargo uses CMake to build
   MacinRender's C/C++ components and GPAC.
-- **Network access** — the build script downloads and verifies Noto Sans CJK and Fusion Pixel.
-  For offline builds set `MACINDECODE_UI_FONT_PATH` and `MACINDECODE_PIXEL_FONT_ARCHIVE`
-  to [local copies](assets/fonts/README.md).
+- **Network access** — the build script downloads and verifies the Noto Sans CJK and Fusion Pixel fonts. Default
+  builds on macOS and Windows also download the FFmpeg SDK and the GPAC source for video export, which you can
+  [leave out](docs/PACKAGING.md#视频导出运行时). For offline builds set `MACINDECODE_UI_FONT_PATH` and
+  `MACINDECODE_PIXEL_FONT_ARCHIVE` to [local copies](assets/fonts/README.md).
 
 ### Three build sizes
 
@@ -354,9 +306,7 @@ This checks out [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode
 commit pinned in `Cargo.toml` and generates the spec tables, and checks out
 [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) at the commit pinned in
 `crates/macinrender/Cargo.toml` for the license texts the installers carry, all under the gitignored
-`.ci-inputs/`. MacinRender's C ABI is implemented in Rust and, like the APAC decoder
-[MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core), is an ordinary Cargo
-dependency compiled and linked along with the player, so OpenBLAS and Boost are no longer needed.
+`.ci-inputs/`. Cargo fetches the other decoding and rendering components by itself.
 Then point your shell at the spec tables:
 
 ```bash
@@ -413,28 +363,36 @@ The complete interface reference for users is the
 The design docs, which describe how the code is organised, are written in Chinese:
 [architecture](docs/ARCHITECTURE.md) ·
 [playback integration (MacinRender)](docs/MACINRENDER.md) ·
-[Windows decode](docs/WINDOWS_DECODE.md) ·
+[decoding contract](docs/WINDOWS_DECODE.md) ·
 [Windows Spatial Audio](docs/WINDOWS_SPATIAL_AUDIO.md) ·
 [playlists and persistence](docs/PLAYLISTS.md) ·
-[data directory and SOFA](docs/STORAGE.md) ·
+[data directory and managed folders](docs/STORAGE.md) ·
+[library and interface rules](docs/LIBRARY_PLAN.md) ·
+[interface translations](docs/I18N.md) ·
+[sensor-side enhancement](docs/POSEBRIDGE-ENHANCEMENT.md) ·
+[magnetic calibration](docs/POSEBRIDGE-MAGNETIC.md) ·
 [packaging and CI](docs/PACKAGING.md)
 
 ## Decoding and rendering components
 
-The player holds no decoding or rendering algorithms of its own. They come from four separate
+The player holds no decoding or rendering algorithms of its own. They come from five separate
 repositories, each pinned in `Cargo.toml` and `crates/macinrender/Cargo.toml`:
 
 | Component | What it does |
 | --- | --- |
 | [MacinDecode-AC4-Core](https://github.com/SakuzyPeng/MacinDecode-AC4-Core) | AC-4 bitstream inspection and decoding, the MP4 container |
-| [OpenJOC](https://github.com/chyinan/OpenJOC) | Experimental third-party E-AC-3 / JOC decoder (Apache-2.0), with [local object-PCM changes](vendor/openjoc-joc/UPSTREAM.md) |
+| [OpenJOC](https://github.com/chyinan/OpenJOC) | Experimental third-party E-AC-3 / JOC decoder (Apache-2.0). The player uses [a fork](https://github.com/SakuzyPeng/OpenJOC) with [object-PCM changes](vendor/openjoc-joc/UPSTREAM.md) |
 | [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core) | APAC decoding, CAF / MP4 containers, frame-exact seeking |
-| [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | SAF VBAP, Triple Balance, SAF HRTF binaural rendering and device output |
+| [MacinRender-ADM-Core](https://github.com/SakuzyPeng/MacinRender-ADM-Core) | Speaker rendering (SAF VBAP, Triple Balance), binaural rendering (SAF HRTF, Room) and device output |
 | [PoseBridge](https://github.com/SakuzyPeng/PoseBridge) | BLE/USB head-tracking sensors |
+
+The installers carry LGPL shared libraries from FFmpeg and GPAC for video export. See the
+[export SDK and corresponding source](https://github.com/SakuzyPeng/MacinDecode-Spatial-Player/releases/tag/video-export-sdk-ffmpeg-9.1-r3).
+GPAC's source and build instructions are published beside the installers of every version.
 
 ## License
 
-Released under the [MIT License](LICENSE). The app's About page embeds the license notices of every
+Released under the [MIT License](LICENSE). **Settings → About** embeds the license notices of every
 third-party dependency.
 
 The built-in demo is Pachelbel's Canon in D (*Canon per 3 Violini e Basso*, 1694), a public-domain
