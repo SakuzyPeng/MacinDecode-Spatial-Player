@@ -28,6 +28,8 @@ lyrics nor artwork keep the object view.
 | Wall | Full page in 3D | Inside the display |
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
 
+![One lyric line in the four layouts: Subtitles under the scene, Screen as a two-line display on the front wall, Wall filling the front wall with the cover beside the lyrics, and Page in place of the scene.](../../assets/manual/lyric-layouts.png)
+
 The subtitle band spans the scene column and vertically centers the original and translation
 together, or a single line on its own. Each row keeps its place from the moment it appears until it leaves, even while
 the translation comes and goes a little later. The lyric highlights and pixel arrow use the same orange as the scene counters.

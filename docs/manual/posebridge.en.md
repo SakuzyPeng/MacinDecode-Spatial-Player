@@ -26,6 +26,8 @@ left, tip toward your right shoulder. Each motion physically turns about exactly
 axis it turns the pose about names the entry holding the sensor axis that motion really used, and three
 motions name all three entries.
 
+![The three motions of the mounting check. Nod is looking up: it turns about Right and reads as Pitch. Shake is looking left: it turns about Up and reads as Yaw. Tilt is tipping toward the right shoulder: it turns about Forward and reads as Roll.](../../assets/readme/mounting-check.svg)
+
 Three outcomes. All three agreeing with the current setting is reported as checked. A disagreement is
 reported as the mounting the motions describe, with **Use this mounting** to write it into the setting —
 the setting only, so Disconnect and Connect again for it to take effect. Checking pauses until that

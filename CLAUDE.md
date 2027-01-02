@@ -77,14 +77,16 @@ in the manual, the rest in a design doc. Measurements, dated notes and hardware 
 material too, not the manual's. The Chinese manual names controls as the Chinese interface does (`i18n/zh-CN`), the
 English manual as the English one does.
 
-The manual's ten diagrams come from `scripts/generate-readme-diagrams.py`, which transcribes the constants it annotates
+The manual's thirteen diagrams come from `scripts/generate-readme-diagrams.py`, which transcribes the constants it annotates
 (the silence floor, the footprint scales, the nameplate dim, the silence hold) into one block — change one of
 those in `src/scene3d/params.rs` or `src/app.rs` and that block has to follow — and the Magnetic
 page's grid (its shape, `FULL_AT`, the marker, the line colours) from `src/posebridge/coverage.rs`
 and `src/posebridge/ui/calibration.rs` into another. `scripts/check-readme-text.py` then measures every label in
 Chromium and reports text that runs out of its box. Every picture, the README's scene included, is generated twice:
 `<name>.svg` in English and `<name>.zh.svg` from the words in `scripts/readme_diagrams_zh.py`, where a label without a
-translation stops the build. The Chinese documents embed the `.zh.svg`. Reference frames are
+translation stops the build. The Chinese documents embed the `.zh.svg`. The screenshots in `assets/manual/` come from
+`scripts/capture-manual-screens.py`, which runs the real player on a virtual display (Linux) and numbers the parts for
+the lists in `window.md`: run it again after a layout moves. Reference frames are
 drawn as a **bearing** as well as a place, because that is the half a reader gets backwards: scene
 relative keeps its place and gives up its bearing, head locked the reverse, and the bearing is what
 is heard — so the object that moves on screen is the one that does not move in the ears.

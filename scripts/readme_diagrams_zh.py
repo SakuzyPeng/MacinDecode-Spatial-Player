@@ -270,6 +270,69 @@ LABELS = {
     "The instruction names the headset's motion": "提示说的是耳机该怎么动",
     "Drawn on a head for its facing; turn the headset in your hands":
         "画成头部只为表示朝向，实际是拿在手里转",
+
+    # mounting-check
+    "Mounting check": "安装检查",
+    "NOD / SHAKE / TILT": "点头 / 摇头 / 歪头",
+    "Nod": "点头",
+    "Look up, then return to level": "抬头向上看，然后回到水平",
+    "turns about Right  ·  reads as Pitch": "绕“右”轴转动  ·  读作俯仰",
+    "Shake": "摇头",
+    "Up": "上",
+    "Turn to look left, then return to centre": "转头向左看，然后回到正中",
+    "turns about Up  ·  reads as Yaw": "绕“上”轴转动  ·  读作偏航",
+    "Tilt": "歪头",
+    "Tip your head toward your right shoulder": "把头歪向右肩，然后回正",
+    "turns about Forward  ·  reads as Roll": "绕“前”轴转动  ·  读作翻滚",
+    "You nod and the listener tilts": "你点头，画面里的听众却在侧倾",
+    "The sensor axis is assigned to the wrong head direction. "
+    "The three motions together name all three.":
+        "说明传感器轴对应错了头部方向。做完三个动作，就能定出全部三个轴。",
+    "Each motion turns about one head axis": "每个动作只绕一个头部轴转动",
+    "Move at least 20° and in one direction only": "幅度至少 20°，只朝一个方向动",
+
+    # hptf-response
+    "Headphone response": "耳机补偿曲线",
+    "HpTF / EXAMPLE": "HpTF / 示例",
+    "1k": "1k",
+    "10k": "10k",
+    "20 Hz": "20 Hz",
+    "20k": "20k",
+    "headroom": "余量",
+    "what you hear": "实际听到的",
+    "the profile with its preamp,": "配置和它的前级增益，",
+    "plus Bass and Tilt": "加上低频和倾斜",
+    "the profile alone": "配置本身",
+    "as the file has it, drawn once": "文件原来的样子，",
+    "you turn a knob": "动了旋钮才会画出",
+    "the one you point at": "指针停着的那一份",
+    "another profile, to compare": "用来对比的另一份配置，",
+    "while this one keeps playing": "试听仍用当前这份",
+    "above full scale": "高出满刻度",
+    "Automatic trim lowers the whole": "自动衰减会把整条曲线",
+    "curve until this is gone": "压低，直到这块消失",
+    "Without it the output limiter": "不开自动衰减时，",
+    "still catches the peaks.": "输出限幅仍会接住峰值。",
+    "Here Bass is at +4 dB": "图中低频调到 +4 dB",
+    "An example, not a real headphone": "示例数据，不对应任何真实耳机",
+
+    # room-input
+    "Objects in the room": "对象怎样进入房间",
+    "ROOM RENDERER / OBJECT INPUT": "房间渲染器 / 对象输入",
+    "Direct": "直接渲染",
+    "Each object sounds from its own place,": "每个对象从自己的位置发声，",
+    "and the room answers it there.": "房间按那个位置产生反射。",
+    "Virtual speakers": "虚拟扬声器",
+    "Objects are mixed to fixed speakers first,": "先把对象混到固定的扬声器，",
+    "and the room plays those speakers.": "再由房间渲染这些扬声器。",
+    **{name: name for name in ("L", "C", "R", "Ls", "Rs", "Lb", "Rb")},
+    "front": "前",
+    "direct sound": "直达声",
+    "one reflection of many": "众多反射中的一条",
+    "mixed to speakers, before the room": "进入房间之前，先混到扬声器",
+    "Seen from above; heights left out": "俯视图，省略了高度",
+    "Channel programmes keep their own layout either way":
+        "离散声道节目始终沿用自己的布局",
 }
 
 # Title and description, by the English title. Screen readers use them, and the
@@ -330,6 +393,21 @@ DESCRIPTIONS = {
         "照提示“把它向它的左边转”转动前后的两个房间。地磁场画成固定在房间里的箭头，起初在耳机正前方右侧 50 度。"
         "把耳机向左转 30 度，磁场留在原地，相对耳机的方位角从 50 度变成 80 度。每个房间下面是读到磁场的那一行网格："
         "耳机向左转，表示最新读数的小方块却向右移了一列，进入带框的格子。小方块显示的是耳机眼中的磁场，所以总与耳机反向移动，该怎么动以页面文字为准。"),
+    _PLAYER + "the mounting check": (
+        "安装检查",
+        "安装检查的三个动作，以及各自绕着转动的头部轴。点头是抬头向上看，绕指向右方的轴转动，读作俯仰。"
+        "摇头是转头向左看，绕指向上方的轴转动，读作偏航。歪头是把头歪向右肩，绕指向前方的轴转动，读作翻滚。"
+        "点头却显示成侧倾时，说明传感器轴对应错了头部方向。"),
+    _PLAYER + "the headphone response": (
+        "耳机补偿曲线",
+        "耳机补偿页的响应曲线，用一份示例配置画出，从 20 Hz 到 20 kHz。实线是实际听到的：配置和它的前级增益，再加 4 dB 低频。"
+        "虚线是配置本身。较淡的线是指针停着的另一份配置，用来对比。水平线是 0 dBFS，它到曲线的距离就是余量。"
+        "低频段的实线高出满刻度，用红色标出，自动衰减会把整条曲线压低来消除它。"),
+    _PLAYER + "objects in the modelled room": (
+        "对象怎样进入房间",
+        "建模听音室的两张俯视图，听者在中间，有两个对象。直接渲染时，每个对象从自己的位置发声，实线直达听者，"
+        "经过最近墙面的虚线代表反射。使用虚拟扬声器时，对象先混到方向相近的扬声器，声音再从这些扬声器到达听者，由房间渲染。"
+        "7.1.4 布局里的其他扬声器没有声音。"),
 }
 
 # Units and toolbar words that stand as they are, next to figures and signs.

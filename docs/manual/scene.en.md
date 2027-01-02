@@ -84,6 +84,8 @@ decide.
 Click **POV** in the toolbar and the camera flies into the listener's head, to look out from where they are.
 Any other view flies back out, with the projection and zoom as you left them.
 
+![The listener's view during the demo's keyboard passage: the sounding notes stand ahead in order of pitch, the LFE cabinet is below them, and the plan is at the bottom right.](../../assets/manual/listener-view.png)
+
 **With the camera aligned to your head, you see each object where you hear it.** What sounds on the left is on the left of the picture, and what sounds
 high up is high up: the ordinary box draws heights at half their size, but in here objects stand at the
 directions the renderer really uses. [The room view](#the-room-view) places them where they sound to begin

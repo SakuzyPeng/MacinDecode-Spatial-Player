@@ -1,8 +1,8 @@
 # README artwork
 
-Eleven pictures illustrate the Chinese and English READMEs and the
+Fourteen pictures illustrate the Chinese and English READMEs and the
 [user manual](../../docs/MANUAL.md): the animated
-scene, nine static diagrams that annotate what the player draws, and one more
+scene, twelve static diagrams that annotate what the player draws, and one more
 animation for the single thing a still picture cannot show. All of them follow
 the palette and geometry in `src/theme.rs` and `src/scene3d/`.
 
@@ -67,10 +67,13 @@ that support CSS but do not run animations.
 | `head-tracking.svg` | The same distinction in motion — one bearing arc rigid, the other breathing |
 | `magnetic-grid.svg` | What the Magnetic page's coverage grid shows — its columns and rows, the target, the latest reading — and why its fill stops deepening |
 | `magnetic-turn.svg` | Why that grid's square moves against the headset, so the page's words are the thing to follow |
+| `mounting-check.svg` | Which head axis each motion of the mounting check turns about, and the angle it reads as |
+| `hptf-response.svg` | What each line of the headphone page's graph is, from an example profile run through the same filters as `hptf_profile.rs` |
+| `room-input.svg` | Where the room's sources are with direct objects and with virtual speakers |
 
 They carry labels only: the prose that explains them lives in the manual beside
 each image, where it can be translated and searched. Their frame, palette and
-isometric camera are the scene's, so all eleven read as one set.
+isometric camera are the scene's, so all fourteen read as one set.
 
 The two magnetic pictures show one moment of a sweep, so the second can follow
 the first: the latest reading 50 degrees right of forward and 15 below the
@@ -149,6 +152,16 @@ its line colours — from `src/posebridge/coverage.rs` and
 in the player and its block has to follow; it exists so that the
 drift is visible rather than buried in coordinates. Leader lines aim at
 geometry the generator projects, never at coordinates measured by hand.
+
+## Screenshots
+
+The manual's screenshots are in [`assets/manual`](../manual), taken from the
+real player by
+[`scripts/capture-manual-screens.py`](../../scripts/capture-manual-screens.py)
+on Linux: made-up albums, the built-in demo, and numbers over the parts the
+manual lists. Its docstring says what it needs and how to run it. The room
+renderer and Export Video exist only on macOS and Windows, so it cannot take
+those.
 
 ## Regenerating
 

@@ -22,6 +22,8 @@ The profile list shows three rows at a time, with two profiles to a row in a wid
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
 During live edits with automatic trim enabled, the plot previews the common trim from the selected response peaks until the renderer confirms its value. When a curve still peaks above 0 dBFS, you can have the player trim further.
 
+![Every line of the response graph: the solid one is what you hear, the dashed one the profile alone, and the paler one another profile under the pointer. The distance from 0 dBFS down to the curve is the headroom, and the bass above full scale is red.](../../assets/readme/hptf-response.svg)
+
 The top of the graph names the profiles, with the compensation status at its right end. Each ear's name matches its curve colour. During playback, hover over a preamp or peak reading for the band count, preamp and automatic trim.
 
 Hover over another profile to **overlay its original response on the current curve**. The main plot keeps its scale. A tooltip names the files and shows the full comparison if the preview exceeds that scale. When no profile is selected, the tooltip shows the preview curve. Playback continues with the current settings.

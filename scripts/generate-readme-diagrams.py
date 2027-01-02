@@ -15,7 +15,8 @@ them. Change one of those constants and this file has to follow; that is the
 point of keeping them in one visible block instead of hard-coding pixels.
 """
 
-from math import cos, pi, radians, sin
+from cmath import exp as cexp
+from math import cos, log10, pi, radians, sin, sqrt
 from pathlib import Path
 import argparse
 import importlib.util
@@ -322,8 +323,14 @@ def yawed_box(centre, size, yaw, colour, *, opacity=None):
     # the facing direction (0, 0, -1) to exactly that. The mirrored form turns
     # the head against the object that is supposed to be locked to it.
     c, sn = cos(yaw), sin(yaw)
-    turn = lambda v: (v[0] * c - v[2] * sn, v[1], v[0] * sn + v[2] * c)
-    axes = [turn((1, 0, 0)), (0, 1, 0), turn((0, 0, 1))]
+    return turned_box(centre, size,
+                      lambda v: (v[0] * c - v[2] * sn, v[1], v[0] * sn + v[2] * c),
+                      colour, opacity=opacity)
+
+
+def turned_box(centre, size, turn, colour, *, opacity=None):
+    """A box whose own axes `turn` carries somewhere else."""
+    axes = [turn((1, 0, 0)), turn((0, 1, 0)), turn((0, 0, 1))]
     faces = []
     for axis, extent in zip(axes, size):
         for direction in (1, -1):
@@ -1741,6 +1748,320 @@ def build_magnetic_turn():
         "motion to make.", body)
 
 
+# --- Mounting check ----------------------------------------------------------
+# posebridge::mounting: a nod turns about the head's right, a shake about its
+# up, a tilt about its forward, each in the direction the page asks for. The
+# head's own axes here are +X right, +Y up and -Z forward.
+MOTION_DEGREES = 30
+
+
+def motion_turn(motion):
+    c, sn = cos(radians(MOTION_DEGREES)), sin(radians(MOTION_DEGREES))
+    return {
+        # Forward goes up.
+        "nod": lambda v: (v[0], v[1] * c - v[2] * sn, v[1] * sn + v[2] * c),
+        # Forward goes to the left.
+        "shake": lambda v: (v[0] * c + v[2] * sn, v[1], -v[0] * sn + v[2] * c),
+        # Up goes to the right.
+        "tilt": lambda v: (v[0] * c + v[1] * sn, -v[0] * sn + v[1] * c, v[2]),
+    }[motion]
+
+
+def space_arrow(points, colour, width=2.0, head=7):
+    """A polyline through the scene, ending in a screen-sized arrowhead."""
+    at = [project(point, True) for point in points]
+    d = "M" + "L".join(f"{fmt(x)} {fmt(y)}" for x, y in at)
+    (ax, ay), (bx, by) = at[-2], at[-1]
+    length = sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+    barbs = []
+    for sign in (1, -1):
+        c, sn = cos(radians(150 * sign)), sin(radians(150 * sign))
+        barbs.append(f"M{fmt(bx)} {fmt(by)}L{fmt(bx + head * (ux * c - uy * sn))} "
+                     f"{fmt(by + head * (ux * sn + uy * c))}")
+    return stroke_path(d + "".join(barbs), colour, width)
+
+
+def motion_figure(motion, axis):
+    """The head part-way through one motion, with the axis it turns about."""
+    turn = motion_turn(motion)
+    skin = blend(MUTED, TEXT, 0.22)
+    # The axis does not move with the head: that is what makes it the axis.
+    parts = [space_arrow([(0, 0, 0), scene.multiply(axis, .36)], ACCENT, 2.2)] \
+        if motion == "nod" else []
+    parts.append(listener_body())
+    parts.append(turned_box((0, 0, 0), (.225,) * 3, turn, blend(skin, INK, 0.16)))
+    for x, y, z, size, colour in ((-.0425, .0225, -.125, .0325, blend(INK, TEXT, 0.2)),
+                                  (.0425, .0225, -.125, .0325, blend(INK, TEXT, 0.2)),
+                                  (0, -.04, -.13125, .045, ACCENT)):
+        parts.append(turned_box(turn((x, y, z)), (size,) * 3, turn, colour))
+    if motion == "tilt":
+        parts.append(space_arrow([(0, 0, -.16), scene.multiply(axis, .42)], ACCENT, 2.2))
+    elif motion == "shake":
+        parts.append(space_arrow([(0, .1125, 0), scene.multiply(axis, .36)], ACCENT, 2.2))
+    steps = range(13)
+    sweep = lambda a, b: [radians(a + (b - a) * i / 12) for i in steps]
+    arc = {
+        "nod": [(-.17, .23 * sin(a), -.23 * cos(a)) for a in sweep(-25, 50)],
+        "shake": [(-.27 * sin(a), -.03, -.27 * cos(a)) for a in sweep(-20, 65)],
+        "tilt": [(.22 * sin(a), .22 * cos(a), -.17) for a in sweep(-30, 50)],
+    }[motion]
+    parts.append(space_arrow(arc, INK, 1.8))
+    return "".join(parts)
+
+
+def build_mounting_check():
+    """Which head axis each of the three motions finds."""
+    width, height = 880, 430
+    body = card(width, height, "Mounting check", "NOD / SHAKE / TILT")
+    panels = [
+        (24, "nod", "Nod", (1, 0, 0), "Right", (-92, -16),
+         ["Look up, then return to level"], "turns about Right  ·  reads as Pitch"),
+        (310, "shake", "Shake", (0, 1, 0), "Up", (0, -86),
+         ["Turn to look left, then return to centre"], "turns about Up  ·  reads as Yaw"),
+        (596, "tilt", "Tilt", (0, 0, -1), "Forward", (-72, 48),
+         ["Tip your head toward your right shoulder"], "turns about Forward  ·  reads as Roll"),
+    ]
+    previous, scene.SCALE = scene.SCALE, 200
+    try:
+        for x, motion, title, axis, name, _, lines, result in panels:
+            body.append(rect(x, 62, 260, 250, fill=SURFACE, stroke=BORDER))
+            body.append(text(x + 18, 88, title, size=12.5, weight=600, fill=TEXT))
+            body.append(caption(x + 18, 104, lines, size=10.5))
+            centre = (x + 140, 186)
+            body.append(f'<clipPath id="m{x}"><rect x="{x + 1}" y="110" width="258" '
+                        'height="166"/></clipPath>'
+                        f'<g clip-path="url(#m{x})"><g transform="translate({centre[0]} '
+                        f'{centre[1]})">{motion_figure(motion, axis)}</g></g>')
+            tip = project(scene.multiply(axis, .42 if motion == "tilt" else .36), True)
+            shift = {"nod": (-4, -9, "middle"), "shake": (10, 8, "start"),
+                     "tilt": (-9, 5, "end")}[motion]
+            body.append(text(centre[0] + tip[0] + shift[0], centre[1] + tip[1] + shift[1],
+                             name, size=11, weight=600, fill=ACCENT, anchor=shift[2]))
+            body.append(text(x + 18, 298, result, size=10.5, weight=600, fill=TEXT))
+    finally:
+        scene.SCALE = previous
+    body.append(rect(24, 326, 832, 48, fill=SURFACE, stroke=BORDER))
+    body.append(rect(24, 326, 3, 48, fill=WARNING))
+    body.append(text(44, 346, "You nod and the listener tilts", size=11.5, weight=600,
+                     fill=WARNING))
+    body.append(text(44, 363, "The sensor axis is assigned to the wrong head direction. "
+                     "The three motions together name all three.", size=10.5, fill=MUTED))
+    body.append(text(22, height - 18, "Each motion turns about one head axis",
+                     size=11, fill=TEXT))
+    body.append(text(width - 22, height - 18, "Move at least 20° and in one direction only",
+                     size=11, fill=MUTED, anchor="end"))
+    return "mounting-check.svg", document(
+        width, height, "MacinDecode Spatial Player — the mounting check",
+        "The three motions of the mounting check, each with the head axis it turns "
+        "about. Nodding means looking up, turns about the axis pointing right and "
+        "reads as pitch. Shaking means turning to look left, turns about the axis "
+        "pointing up and reads as yaw. Tilting means tipping the head toward the "
+        "right shoulder, turns about the axis pointing forward and reads as roll. "
+        "When a nod shows as a tilt, a sensor axis is assigned to the wrong head "
+        "direction.", body)
+
+
+# --- Headphone compensation --------------------------------------------------
+# An example profile, not a product's: kind, Hz, dB, Q as AutoEq writes them.
+# The response is hptf_profile::Profile::response_db's: the same cookbook
+# biquads at 48 kHz, in series, plus the preamp.
+HPTF_RATE = 48000
+HPTF_PROFILE = (-6.2, [("LSC", 105, 5.5, .7), ("PK", 190, -3.0, .9), ("PK", 1350, -2.4, 1.3),
+                       ("PK", 3100, 4.6, 2.0), ("PK", 5600, -4.5, 3.5), ("HSC", 10000, -2.5, .7)])
+HPTF_OTHER = (-5.0, [("LSC", 105, 3.0, .7), ("PK", 420, 1.8, .8), ("PK", 2100, -4.0, 1.6),
+                     ("PK", 4300, 3.5, 2.4), ("HSC", 10000, 1.5, .7)])
+# hptf_profile::BASS_HZ and BASS_Q.
+HPTF_BASS = ("LSC", 105, 4.0, .7)
+
+
+def response(profile, hz):
+    """A profile's level at one frequency, in decibels."""
+    preamp, bands = profile
+    total = preamp
+    for kind, centre, gain, q in bands:
+        a, w = 10 ** (gain / 40), 2 * pi * centre / HPTF_RATE
+        c, alpha = cos(w), sin(w) / (2 * q)
+        if kind == "PK":
+            b = (1 + alpha * a, -2 * c, 1 - alpha * a)
+            d = (1 + alpha / a, -2 * c, 1 - alpha / a)
+        else:
+            s, r = (1 if kind == "LSC" else -1), 2 * sqrt(a) * alpha
+            b = (a * ((a + 1) - s * (a - 1) * c + r), s * 2 * a * ((a - 1) - s * (a + 1) * c),
+                 a * ((a + 1) - s * (a - 1) * c - r))
+            d = ((a + 1) + s * (a - 1) * c + r, -s * 2 * ((a - 1) + s * (a + 1) * c),
+                 (a + 1) + s * (a - 1) * c - r)
+        z = cexp(-2j * pi * hz / HPTF_RATE)
+        total += 20 * log10(abs((b[0] + b[1] * z + b[2] * z * z)
+                                / (d[0] + d[1] * z + d[2] * z * z)))
+    return total
+
+
+def build_hptf_response():
+    """What each line of the headphone page's graph is."""
+    width, height = 880, 470
+    body = card(width, height, "Headphone response", "HpTF / EXAMPLE")
+    left, right, top, bottom = 24, 620, 62, 412
+    high, low = 4.5, -15.0
+    x = lambda hz: left + (right - left) * log10(hz / 20) / 3
+    y = lambda db: top + (bottom - top) * (high - db) / (high - low)
+    body.append(rect(left, top, right - left, bottom - top, fill=SURFACE, stroke=BORDER))
+    for hz, label in ((100, "100"), (1000, "1k"), (10000, "10k")):
+        body.append(stroke_path(f"M{fmt(x(hz))} {top}V{bottom}", BORDER))
+        body.append(text(x(hz) + 5, bottom - 6, label, size=10, mono=True, fill=MUTED))
+    body.append(text(left + 6, bottom - 6, "20 Hz", size=10, mono=True, fill=MUTED))
+    body.append(text(right - 6, bottom - 6, "20k", size=10, mono=True, fill=MUTED, anchor="end"))
+    body.append(stroke_path(f"M{left} {fmt(y(-6))}H{right}", BORDER))
+    body.append(text(right - 6, y(-6) + 13, "−6", size=10, mono=True, fill=MUTED, anchor="end"))
+    tuned = (HPTF_PROFILE[0], HPTF_PROFILE[1] + [HPTF_BASS])
+    grid = [20 * 10 ** (3 * i / 240) for i in range(241)]
+    curve = lambda profile: "M" + "L".join(f"{fmt(x(hz))} {fmt(y(response(profile, hz)))}"
+                                           for hz in grid)
+    # What the running curve puts above full scale.
+    over = [hz for hz in grid if response(tuned, hz) > 0]
+    assert over, "the example has to rise above full scale to show why trim exists"
+    body.append(f'<path d="M{fmt(x(over[0]))} {fmt(y(0))}'
+                + "".join(f"L{fmt(x(hz))} {fmt(y(response(tuned, hz)))}" for hz in over)
+                + f'L{fmt(x(over[-1]))} {fmt(y(0))}Z" fill="{blend(WARNING, SURFACE, .72)}"/>')
+    body.append(stroke_path(curve(HPTF_OTHER), blend(ACCENT, SURFACE, .62), 1.6))
+    body.append(stroke_path(curve(HPTF_PROFILE), ACCENT, 1.3, dash="4 3"))
+    body.append(stroke_path(curve(tuned), ACCENT, 2.2))
+    body.append(stroke_path(f"M{left} {fmt(y(0))}H{right}", MUTED, 1.2))
+    body.append(text(right - 6, y(0) - 5, "0 dBFS", size=10, mono=True, fill=MUTED_DEEP,
+                     anchor="end"))
+    # Headroom, measured where the curve is well below the line.
+    at = 700
+    level = response(tuned, at)
+    body.append(stroke_path(f"M{fmt(x(at))} {fmt(y(0) + 2)}V{fmt(y(level) - 3)}", MUTED_DEEP, 1))
+    for end, way in ((y(0) + 2, 1), (y(level) - 3, -1)):
+        body.append(stroke_path(f"M{fmt(x(at) - 4)} {fmt(end + 5 * way)}L{fmt(x(at))} {fmt(end)}"
+                                f"L{fmt(x(at) + 4)} {fmt(end + 5 * way)}", MUTED_DEEP, 1))
+    body.append(text(x(at) + 8, (y(0) + y(level)) / 2 + 4, "headroom", size=10.5,
+                     fill=MUTED_DEEP))
+
+    notes = [
+        (92, ACCENT, 2.2, None, "what you hear", ["the profile with its preamp,", "plus Bass and Tilt"]),
+        (154, ACCENT, 1.3, "4 3", "the profile alone", ["as the file has it, drawn once", "you turn a knob"]),
+        (216, blend(ACCENT, SURFACE, .62), 1.6, None, "the one you point at",
+         ["another profile, to compare", "while this one keeps playing"]),
+    ]
+    for ny, colour, weight, dash, title, lines in notes:
+        body.append(stroke_path(f"M644 {ny - 4}H672", colour, weight, dash=dash))
+        body.append(text(682, ny, title, size=11.5, weight=600, fill=TEXT))
+        body.append(caption(682, ny + 15, lines, size=10.5))
+    body.append(rect(650, 270, 16, 12, fill=blend(WARNING, SURFACE, .72)))
+    body.append(text(682, 280, "above full scale", size=11.5, weight=600, fill=WARNING))
+    body.append(caption(682, 295, ["Automatic trim lowers the whole", "curve until this is gone"],
+                        size=10.5))
+    body.append(caption(644, 352, ["Without it the output limiter", "still catches the peaks."],
+                        size=10.5))
+    body.append(text(22, height - 18, "Here Bass is at +4 dB", size=11, fill=TEXT))
+    body.append(text(width - 22, height - 18, "An example, not a real headphone", size=11,
+                     fill=MUTED, anchor="end"))
+    return "hptf-response.svg", document(
+        width, height, "MacinDecode Spatial Player — the headphone response",
+        "The headphone page's graph with an example profile, from 20 hertz to 20 "
+        "kilohertz. The solid line is what you hear: the profile with its preamp "
+        "and 4 decibels of Bass added. The dashed line is the profile alone. A "
+        "paler line is another profile under the pointer, shown for comparison. A "
+        "horizontal line marks 0 dBFS, and the distance down to the curve is the "
+        "headroom. In the bass the solid line rises above full scale, in red, which "
+        "automatic trim removes by lowering the whole curve.", body)
+
+
+# --- Object input to the room ------------------------------------------------
+
+
+def build_room_input():
+    """Where the room renderer's sources are, in each of the two inputs."""
+    width, height = 880, 470
+    body = card(width, height, "Objects in the room", "ROOM RENDERER / OBJECT INPUT")
+    reach = (150, 104)
+    wall = blend(MUTED, STAGE, .25)
+    # Nominal 7.1.4 azimuths, positive to the listener's right.
+    bed = {"L": -30, "C": 0, "R": 30, "Ls": -90, "Rs": 90, "Lb": -135, "Rb": 135}
+    place = lambda degrees, radius=.84: (
+        max(-.86, min(.86, 1.25 * radius * sin(radians(degrees)))),
+        max(-.86, min(.86, -1.25 * radius * cos(radians(degrees)))))
+    objects = [(1, (-.17, -.5)), (2, (.55, .14))]
+    for index, (title, lines) in enumerate([
+            ("Direct", ["Each object sounds from its own place,", "and the room answers it there."]),
+            ("Virtual speakers", ["Objects are mixed to fixed speakers first,",
+                                  "and the room plays those speakers."])]):
+        x = 24 + index * 426
+        cx, cy = x + 203, 222
+        point = lambda at: (cx + reach[0] * at[0], cy + reach[1] * at[1])
+        body.append(rect(x, 62, 406, 322, fill=SURFACE, stroke=BORDER))
+        body.append(text(x + 18, 88, title, size=12.5, weight=600, fill=TEXT))
+        body.append(rect(cx - reach[0], cy - reach[1], 2 * reach[0], 2 * reach[1],
+                         fill=STAGE, stroke=wall, width=2))
+        line = lambda a, b, colour, weight=1.3, dash=None: stroke_path(
+            "M{} {}L{} {}".format(*map(fmt, (*point(a), *point(b)))), colour, weight, dash=dash)
+        listener_at = (0, 0)
+        if index == 0:
+            for _, at in objects:
+                # One reflection off the nearest wall: the mirrored source's
+                # straight line crosses the wall where the sound turns.
+                side = -1 if abs(at[1]) > abs(at[0]) else 1
+                if side < 0:
+                    image = (at[0], -2 - at[1])
+                    share = (-1 - image[1]) / -image[1]
+                else:
+                    image = (2 - at[0], at[1])
+                    share = (1 - image[0]) / -image[0]
+                bounce = (image[0] * (1 - share), image[1] * (1 - share))
+                body.append(line(at, bounce, blend(ACCENT, STAGE, .35), 1, "3 3"))
+                body.append(line(bounce, listener_at, blend(ACCENT, STAGE, .35), 1, "3 3"))
+                body.append(line(at, listener_at, ACCENT, 1.6))
+        else:
+            feeds = {1: ("L", "C"), 2: ("Rs", "R")}
+            for number, at in objects:
+                for name in feeds[number]:
+                    body.append(line(at, place(bed[name]), blend(INK, STAGE, .35), 1, "2 3"))
+            for name in ("L", "C", "R", "Rs"):
+                body.append(line(place(bed[name]), listener_at, ACCENT, 1.6))
+            for name, degrees in bed.items():
+                px, py = point(place(degrees))
+                lit = name in ("L", "C", "R", "Rs")
+                body.append(rect(px - 11, py - 9, 22, 18, stroke=ACCENT if lit else wall,
+                                 fill=ACCENT if lit else BACKGROUND))
+                body.append(text(px, py + 4, name, size=10, weight=600, mono=True,
+                                 fill=INK if lit else MUTED, anchor="middle"))
+        for number, at in objects:
+            px, py = point(at)
+            if index == 0:
+                body.append(segment_chip(px - 9, py - 9, 18, number))
+            else:
+                # Mixed away: the place still steers the speakers.
+                body.append(rect(px - 9, py - 9, 18, 18, fill=STAGE, stroke=ACCENT))
+                body.append(text(px, py + 4, str(number), size=11, mono=True, fill=ACCENT,
+                                 anchor="middle"))
+        # The listener from above, facing the front wall.
+        body.append(rect(cx - 9, cy - 9, 18, 18, fill=blend(MUTED, INK, .5)))
+        body.append(rect(cx - 2.5, cy - 13, 5, 5, fill=ACCENT))
+        body.append(caption(x + 18, 352, lines, size=10.5, leading=14))
+        body.append(text(cx, cy - reach[1] - 7, "front", size=10, fill=MUTED, anchor="middle"))
+    body.append(stroke_path("M24 402H48", ACCENT, 1.6))
+    body.append(text(56, 406, "direct sound", size=10.5, fill=MUTED))
+    body.append(stroke_path("M160 402H184", blend(ACCENT, STAGE, .35), 1, dash="3 3"))
+    body.append(text(192, 406, "one reflection of many", size=10.5, fill=MUTED))
+    body.append(stroke_path("M450 402H474", blend(INK, STAGE, .35), 1, dash="2 3"))
+    body.append(text(482, 406, "mixed to speakers, before the room", size=10.5, fill=MUTED))
+    body.append(text(22, height - 18, "Seen from above; heights left out", size=11, fill=TEXT))
+    body.append(text(width - 22, height - 18,
+                     "Channel programmes keep their own layout either way",
+                     size=11, fill=MUTED, anchor="end"))
+    return "room-input.svg", document(
+        width, height, "MacinDecode Spatial Player — objects in the modelled room",
+        "The modelled listening room from above, twice, with the listener in the "
+        "middle and two objects. With direct input each object sounds from its own "
+        "place: a line runs from it to the listener, and a dashed one by way of the "
+        "nearest wall stands for the reflections. With virtual speakers each object "
+        "is first mixed to the speakers near its direction, and the sound reaches "
+        "the listener from those speakers, which the room renders. The other "
+        "speakers of the 7.1.4 layout stay quiet.", body)
+
+
 BUILDERS = {
     "playback-paths": build_playback_paths,
     "reference-frames": build_reference_frames,
@@ -1752,6 +2073,9 @@ BUILDERS = {
     "trail-jumps": build_trail_jumps,
     "magnetic-grid": build_magnetic_grid,
     "magnetic-turn": build_magnetic_turn,
+    "mounting-check": build_mounting_check,
+    "hptf-response": build_hptf_response,
+    "room-input": build_room_input,
 }
 
 

@@ -2,6 +2,16 @@
 
 [简体中文](window.md) · **English** · [all of the manual](../MANUAL.en.md)
 
+![The Albums page with the queue open and the playback bar below, seven parts numbered.](../../assets/manual/library.png)
+
+1. The navigation rail
+2. Filter by codec, and posters or a list
+3. The album posters, the built-in demo first
+4. The queue
+5. The stage thumbnail and the current track
+6. The timeline and the playing controls
+7. The output device and loudness
+
 Apart from the stage page, the window has three parts:
 
 - **The navigation rail**, left — **Albums**, **Songs**, **Artists**, **Playlists**, **Search**,
@@ -183,6 +193,21 @@ Play) to start playback. Choose **Open containing folder** from the item's conte
 file manager. The line under the list is the library's status, with **Retry** when the library failed.
 
 ## The stage
+
+![The stage playing the built-in demo, nine parts numbered.](../../assets/manual/stage.png)
+
+1. Back, the four tabs and the bookmark
+2. The cover
+3. A message, and the four rows of details
+4. The timeline and the playing controls
+5. Sit down, the reference frame counts and the silent count
+6. The views
+7. Lyrics, and the meter bank's switch
+8. The 3D scene
+9. The meter bank
+
+The picture was taken on Linux, which has no audio output, so the sidebar has the extra row *Scene preview only*. On
+macOS and Windows the real output device stands there, and the toolbar has **Export** as well.
 
 The stage sidebar starts with Back, **Track**, **Queue**, **Stream**, **Status** and the bookmark for the current track.
 Click the arrow on the sidebar’s right edge to collapse it. Back, the title and the playback controls move to the bottom.

@@ -119,6 +119,8 @@ compatible with the chosen room. A calibrated room with automatic mapping sends 
 programme ends. Choosing Room for the first time uses the built-in 48 kHz Balanced reference listening room v1 (7 × 6 × 3.2 m) and SADIE II D1. You can scroll
 the **Room Renderer** page to reach the geometry and screen controls.
 
+![The two object inputs from above. With Direct each object sounds from its own place and reflects in the room. With Virtual speakers it is first mixed to the speakers near its direction, and the room renders those.](../../assets/readme/room-input.svg)
+
 - **Object input** — how objects enter the room. A programme in discrete channels always keeps its own layout, whatever is chosen here.
   - **Direct** (the default) plays each object from its own place, with its direction and distance part of the room's acoustics.
   - **Virtual speakers** mixes the objects to fixed speakers with Triple Balance, and the room renders those speakers, as if
