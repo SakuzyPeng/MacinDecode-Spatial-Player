@@ -200,12 +200,10 @@ impl PlayerApp {
             skin: self.skins.active.clone().map(Arc::new),
         };
         let stop = Arc::new(AtomicBool::default());
-        let probe = if total == 0 {
-            let source = source.clone();
-            let cancel = stop.clone();
-            Some(thread::spawn(move || source_duration(&source, &cancel)))
-        } else {
-            None
+        let probe = (total == 0).then(|| probe_duration(&source, &stop));
+        let (probe, message) = match probe.transpose() {
+            Ok(probe) => (probe, Notice::None),
+            Err(e) => (None, Notice::Error(e.to_string())),
         };
         self.export_window = Some(Window {
             lyrics,
@@ -227,7 +225,7 @@ impl PlayerApp {
             preview_renderer: PreviewRenderer::default(),
             path,
             job: None,
-            message: Notice::None,
+            message,
             completed: None,
             probe,
             probe_stop: stop,
@@ -273,6 +271,17 @@ impl PlayerApp {
             self.export_window = None;
         }
     }
+}
+
+/// Reads the length of a source that the decoder has none for yet.
+fn probe_duration(
+    source: &PlaybackSource,
+    stop: &Arc<AtomicBool>,
+) -> std::io::Result<thread::JoinHandle<Result<u64, String>>> {
+    let (source, stop) = (source.clone(), stop.clone());
+    thread::Builder::new()
+        .name("export-duration".into())
+        .spawn(move || source_duration(&source, &stop))
 }
 
 fn source_duration(source: &PlaybackSource, stop: &AtomicBool) -> Result<u64, String> {

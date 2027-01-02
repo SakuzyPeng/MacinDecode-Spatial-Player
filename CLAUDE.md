@@ -429,7 +429,7 @@ Every one of these is named; keep new ones named too.
 | `windows-spatial-audio` | `crates/windows-spatial-audio` |
 | `loudness-lookup` | `app/leveling.rs` |
 | `track-loudness`, `leveling-cache` | `app/leveling/scheduler.rs` |
-| `video-export` | `app/export_window.rs` |
+| `video-export`, `export-duration` | `app/export_window.rs` (the second reads how long a source is when the decoder does not know yet) |
 | `video-export-encode` | `export.rs` |
 | `export-preview` | `export/preview.rs` |
 
