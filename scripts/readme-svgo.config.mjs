@@ -4,6 +4,10 @@ export default {
   multipass: true,
   plugins: [{name: 'preset-default', params: {overrides: {
     removeHiddenElems: false,
+    // Keep the language and image role, and the panel rectangles measured
+    // by check-readme-text.py in the published SVGs.
+    removeUnknownsAndDefaults: {unknownAttrs: false},
+    convertShapeToPath: false,
     collapseGroups: false,
     moveElemsAttrsToGroup: false,
     moveGroupAttrsToElems: false,

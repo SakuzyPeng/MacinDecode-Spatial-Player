@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -170,7 +171,7 @@ class TranslationTests(unittest.TestCase):
                 self.assertIn("Object scene", path.read_text(encoding="utf-8"))
                 self.assertIn("对象场景", path.with_name(translated).read_text(encoding="utf-8"))
 
-    def test_every_label_has_a_translation_and_every_translation_is_used(self):
+    def test_published_diagrams_keep_their_labels_languages_and_panels(self):
         spec = importlib.util.spec_from_file_location(
             "readme_diagrams", Path(__file__).with_name("generate-readme-diagrams.py"))
         diagrams = importlib.util.module_from_spec(spec)
@@ -182,16 +183,30 @@ class TranslationTests(unittest.TestCase):
             used.add(english)
             return lookup(english)
 
-        with words.speaking("zh"), patch.object(words, "label", side_effect=record):
-            pictures = {"spatial-orbit.svg": diagrams.scene.build()}
-            pictures.update(build() for build in diagrams.BUILDERS.values())
-        self.assertEqual(set(words.LABELS) - used, set())
-        for name, svg in pictures.items():
-            with self.subTest(picture=name):
-                self.assertIn('lang="zh-CN"', svg)
-                for language in words.LANGUAGES:
+        for language in words.LANGUAGES:
+            with words.speaking(language), patch.object(words, "label", side_effect=record):
+                pictures = {"spatial-orbit.svg": diagrams.scene.build()}
+                pictures.update(build() for build in diagrams.BUILDERS.values())
+            for name, svg in pictures.items():
+                with self.subTest(picture=name, language=language):
                     path = checker.ROOT / "assets/readme" / words.filename(name, language)
-                    self.assertTrue(path.is_file(), path)
+                    source = ElementTree.fromstring(svg)
+                    published = ElementTree.parse(path).getroot()
+                    self.assertEqual(published.get("role"), "img")
+                    self.assertEqual(source.get("lang"), "zh-CN" if language == "zh" else None)
+                    self.assertEqual(published.get("lang"), source.get("lang"))
+                    for tag in ("title", "desc", "text"):
+                        self.assertEqual([t.text for t in published.findall(f".//{{*}}{tag}")],
+                                         [t.text for t in source.findall(f".//{{*}}{tag}")])
+                    self.assertEqual(self.panels(published), self.panels(source))
+        self.assertEqual(set(words.LABELS) - used, set())
+
+    @staticmethod
+    def panels(root):
+        # Match the rectangles the DOM probe uses to assign text to panels.
+        return sorted(tuple(float(r.get(k, 0)) for k in ("x", "y", "width", "height"))
+                      for r in root.findall(".//{*}rect")
+                      if float(r.get("width", 0)) > 120 and float(r.get("height", 0)) > 40)
 
 
 class BrowserInvocationTests(unittest.TestCase):

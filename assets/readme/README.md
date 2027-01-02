@@ -198,8 +198,9 @@ by design. A line belongs to the panel containing its fixed text anchor, so a
 centred or right-aligned line still gets checked against that panel when it
 grows past its left edge.
 
-Regression tests for panel ownership and browser discovery run without a browser
-(Node.js is needed for the DOM probe fixtures):
+The tests compare the published labels, language and panel rectangles with the
+generator output. They also check custom filenames, panel ownership and browser
+discovery. Only the DOM probe fixtures need Node.js. No test needs a browser.
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_readme_text.py'
