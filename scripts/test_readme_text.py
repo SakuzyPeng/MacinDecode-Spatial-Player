@@ -12,6 +12,7 @@ from contextlib import chdir
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -157,6 +158,17 @@ class BrowserDiscoveryTests(unittest.TestCase):
 
 class TranslationTests(unittest.TestCase):
     """Every picture exists in both languages and no Chinese label is left over."""
+
+    def test_custom_scene_output_keeps_both_languages(self):
+        script = Path(__file__).with_name("generate-readme-scene.py")
+        for name, translated in [("scene.SVG", "scene.zh.svg"), ("scene", "scene.zh.svg"),
+                                 ("a.svg.test.svg", "a.svg.test.zh.svg")]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / name
+                subprocess.run([sys.executable, script, "--unoptimized", "--output", path],
+                               check=True, capture_output=True)
+                self.assertIn("Object scene", path.read_text(encoding="utf-8"))
+                self.assertIn("对象场景", path.with_name(translated).read_text(encoding="utf-8"))
 
     def test_every_label_has_a_translation_and_every_translation_is_used(self):
         spec = importlib.util.spec_from_file_location(

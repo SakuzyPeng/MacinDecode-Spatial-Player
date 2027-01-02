@@ -453,4 +453,7 @@ def language_attribute():
 
 
 def filename(name, language):
-    return name if language == "en" else name.replace(".svg", f".{language}.svg")
+    if language == "en":
+        return name
+    stem = name[:-4] if name.lower().endswith(".svg") else name
+    return f"{stem}.{language}.svg"
