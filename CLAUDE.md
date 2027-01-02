@@ -55,22 +55,31 @@ only configuration that builds without the ETSI spec tables.
 
 Design docs (Chinese) carry the authoritative contracts; keep them in sync when changing the boundary
 they describe: `docs/ARCHITECTURE.md`, `docs/MACINRENDER.md` (output, Atmos label assist, head
-control, native build), `docs/WINDOWS_DECODE.md`, `docs/WINDOWS_SPATIAL_AUDIO.md`,
-`docs/PLAYLISTS.md` (persistence), `docs/STORAGE.md` (data directory, managed folders), `docs/PACKAGING.md`
-(installers, CI), `docs/POSEBRIDGE-ENHANCEMENT.md` (sensor-side enhancement),
-`docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the coverage grid, the Magnetic page),
+control, native build), `docs/WINDOWS_DECODE.md` (decoding, on every platform), `docs/WINDOWS_SPATIAL_AUDIO.md`,
+`docs/PLAYLISTS.md` (persistence, grouping, the queue), `docs/STORAGE.md` (data directory, managed folders),
+`docs/LIBRARY_PLAN.md` (how every page is laid out, the visual rules, the code ported from Shannon Player),
+`docs/PACKAGING.md` (installers, CI), `docs/POSEBRIDGE-ENHANCEMENT.md` (a dated validation record of sensor-side
+enhancement), `docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the coverage grid, the Magnetic tab),
 `docs/I18N.md` (interface translations: the catalogs, `tr`, the UI-thread language).
 
 Two user-facing pairs, each of which a user-visible change lands in both halves of: `README.md` /
 `README.en.md` (install, quickstart, platform support, FAQ, building) and `docs/MANUAL.md` /
 `docs/MANUAL.en.md` (the interface reference — the 3D scene, every Visual settings switch and what it
-reads, the playback modes in depth). Reference material about the UI belongs in the manual, not in
-the README; the README links into it. The manual's ten diagrams come from
-`scripts/generate-readme-diagrams.py`, which transcribes the constants it annotates (the silence
-floor, the footprint scales, the nameplate dim, the silence hold) into one block — change one of
+reads, the playback modes in depth).
+
+Keep the README short. Reference material about the UI belongs in the manual and the README links into it. **A new
+feature gets one or two sentences there, saying what it does for the listener, and a link.** Renderer and decoder
+internals, codec edge cases, sub-options, numeric limits and pinned commits never go into it: what a user can see goes
+in the manual, the rest in a design doc. Measurements, dated notes and hardware acceptance status are design-doc
+material too, not the manual's. The Chinese manual names controls as the Chinese interface does (`i18n/zh-CN`), the
+English manual as the English one does.
+
+The manual's ten diagrams come from `scripts/generate-readme-diagrams.py`, which transcribes the constants it annotates
+(the silence floor, the footprint scales, the nameplate dim, the silence hold) into one block — change one of
 those in `src/scene3d/params.rs` or `src/app.rs` and that block has to follow — and the Magnetic
 page's grid (its shape, `FULL_AT`, the marker, the line colours) from `src/posebridge/coverage.rs`
-and `src/posebridge/ui/calibration.rs` into another. Reference frames are
+and `src/posebridge/ui/calibration.rs` into another. `scripts/check-readme-text.py` then measures every label in
+Chromium and reports text that runs out of its box. Reference frames are
 drawn as a **bearing** as well as a place, because that is the half a reader gets backwards: scene
 relative keeps its place and gives up its bearing, head locked the reverse, and the bearing is what
 is heard — so the object that moves on screen is the one that does not move in the ears.
@@ -99,14 +108,15 @@ library built, see below).
 
 ### Build inputs the repository does not carry
 
-Three things are fetched or generated rather than committed, and which of them you need depends on
-the features (and, for the export SDK, the target), not on the platform:
+These are fetched or generated rather than committed, and which of them you need depends on
+the features (and, for the export runtime, the target), not on the platform:
 
 | Feature | Input | Env |
 | --- | --- | --- |
 | `decode` | three ETSI TS 103 190 tables generated from the official spec | `MACINDECODE_AC4_SPEC_DIR` |
 | `macinrender` | MacinRender's `mradm-capi` Cargo dependency, whose `mradm-islands-sys` builds the C/C++ islands and codecs through CMake with a C++20 toolchain (macOS/Windows only); packaging also needs a checkout of the same commit for its license texts | `MACINRENDER_SOURCE_DIR` (packaging), `MRADM_NATIVE_CMAKE_ARGS` |
 | `video-export` | a checksum-pinned FFmpeg export SDK (GitHub release `video-export-sdk-ffmpeg-9.1-r3`, LGPL shared libraries, headers, Dolby Vision RPU support) that `crates/video-export/build.rs` fetches through `scripts/prepare_video_export.py` into `.ci-inputs/video-export/`, then compiles `native.c` against; only on `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`, a no-op elsewhere | — (the cache directory is the override) |
+| `video-export` | GPAC 26.02.0, checksum-pinned source that the same build script has `scripts/prepare_gpac.py` compile with CMake (recipe and the `remux` shim in `scripts/native/video-export/gpac/`) into `.ci-inputs/video-export/gpac-26.02.0/<target>/<recipe hash>/`; same two targets | — (the cache directory is the override) |
 
 `openjoc` needs nothing beyond Cargo: OpenJOC is a git dependency pinned to one `rev`, and
 `vendor/openjoc-joc` replaces upstream's `openjoc-joc` through `[patch."https://github.com/SakuzyPeng/OpenJOC.git"]`.
@@ -131,11 +141,13 @@ their vendored FLAC/Opus and off installed packages. It only exports into the ca
 `build.rs` downloads a **checksum-pinned Noto Sans CJK SC** with `curl` and `include_bytes!`s it into
 `theme.rs`; the app no longer relies on a system CJK font. With no network the build *fails* rather
 than falling back — set `MACINDECODE_UI_FONT_PATH` to a local copy of that exact file (the SHA-256 in
-`build.rs` is checked either way). `build.rs` also embeds the Windows icon/manifest and the
+`build.rs` is checked either way). The lyrics' Fusion Pixel faces work the same way through
+`MACINDECODE_PIXEL_FONT_ARCHIVE` (the original release zip), and `MACINDECODE_UI_FONT_CACHE_DIR` (absolute) keeps both
+downloads between builds. `build.rs` also embeds the Windows icon/manifest and the
 cargo-about license JSON named by `MACINDECODE_LICENSES_JSON` (absent ⇒ an empty About list).
 
-On macOS/Windows the default features also need the export SDK: without network and without a
-verified copy already in `.ci-inputs/video-export/<release>/<target>/` the build fails the same way.
+On macOS/Windows the default features also need the export SDK and GPAC: without network and without verified
+copies already under `.ci-inputs/video-export/` the build fails the same way.
 Drop `video-export` from the feature list to build without it.
 
 ### Hardware/media regressions
@@ -465,7 +477,9 @@ all of it, each `unsafe_op_in_unsafe_fn = "deny"` and each exposing a safe surfa
   Objective-C++ Atmos label assist and CoreMotion bridges. `backend/macinrender.rs` adapts onto it;
   don't leak `raw`/ABI types past that file.
 - `crates/video-export` — the export runtime, loaded at run time with `libloading`: FFmpeg's LGPL shared
-  libraries plus the `writer` shim compiled from `native.c`, found in `video-export/` beside the
+  libraries plus the `writer` shim compiled from `native.c`, and, for Original/Dual exports and the install check
+  only, `libgpac` plus the `remux` shim (`remux.rs`), which copies the source's own audio packets into the finished
+  movie. All of them are found in `video-export/` beside the
   executable (`Contents/Frameworks/video-export` in the macOS bundle, the Cargo `OUT_DIR` copy in a dev
   build). `external.rs` drives a user-chosen `ffmpeg` with 10-bit `libx265` as a child process instead.
   Only `src/export.rs`, `src/export/` and the install check call it.
@@ -675,8 +689,8 @@ The data directory follows the app ID. `preferences::migration` copies the pre-r
 in `DataDirectory::acquire`, only for the default location and only when the new directory does not
 exist: lock the old one, copy into `<new>.migrating`, rename into place, leave the old one untouched
 with a `MOVED.txt`. Failure is an error, never a fresh start — an empty new directory would stop every
-later launch from migrating. `AppPreferences::relocated` rewrites SOFA/HpTF paths under the old
-directory on every load. `docs/STORAGE.md` carries the contract.
+later launch from migrating. `AppPreferences::relocated` rewrites SOFA, HpTF and managed room/HRIR paths under the
+old directory on every load. `docs/STORAGE.md` carries the contract.
 
 ### Platform gating
 
