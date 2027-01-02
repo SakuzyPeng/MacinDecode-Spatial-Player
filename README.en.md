@@ -42,36 +42,36 @@ telling you and what each setting does, see the [user manual](docs/MANUAL.en.md)
 - **See what is inside a file.** Container, presentation, object count, LFE channel, bit rate and
   more — no playback required.
 - **Watch the scene in 3D.** Follow each audio object from any angle, or
-  [look out from where the listener is](docs/MANUAL.en.md#the-listeners-view).
+  [look out from where the listener is](docs/manual/scene.en.md#the-listeners-view).
 - **Keep a library.** Browse and search by album, song and artist, with a row for each encoding of a song.
-  [Fix a wrong tag](docs/MANUAL.en.md#edit-info) in the player; edits and favourites live in the library and the
+  [Fix a wrong tag](docs/manual/window.en.md#edit-info) in the player; edits and favourites live in the library and the
   audio files are never written.
 - **Use playlists and a queue.** Create, order, drag, copy or move items between lists, and change
-  [the queue](docs/MANUAL.en.md#the-queue) while you listen. Close the app and it comes back to the same track and
+  [the queue](docs/manual/window.en.md#the-queue) while you listen. Close the app and it comes back to the same track and
   position, paused.
 - **See lyrics and covers.** Timed lyrics, translations and artwork appear below the scene, on a 3D screen or on a
-  page of their own. See [Lyrics and covers](docs/MANUAL.en.md#lyrics-and-covers).
-- **Track your head.** AirPods on macOS, [PoseBridge Bluetooth or USB sensors](docs/MANUAL.en.md#posebridge-sensors),
-  and any tracker that sends [OSC `/ypr`](docs/MANUAL.en.md#osc-head-tracking).
+  page of their own. See [Lyrics and covers](docs/manual/lyrics.en.md).
+- **Track your head.** AirPods on macOS, [PoseBridge Bluetooth or USB sensors](docs/manual/posebridge.en.md),
+  and any tracker that sends [OSC `/ypr`](docs/manual/head-tracking.en.md#osc-head-tracking).
 - **Even out loudness between tracks.** Off by default. See
-  [Loudness normalization](docs/MANUAL.en.md#loudness-normalization).
+  [Loudness normalization](docs/manual/playback.en.md#loudness-normalization).
 - **Export video.** Render the 3D scene with a binaural track to MP4 or MOV, in SDR or HDR. See
-  [Exporting the object view](docs/MANUAL.en.md#exporting-the-object-view).
+  [Exporting the object view](docs/manual/export.en.md).
 - **Diagnose problems.** The stage's **Status** tab shows buffering, decode and output state and copies it in one
   click, so you can tell a file problem from a device problem.
 - **Play the built-in demo.** Immersive AC-4 material is hard to come by. Click the **Built-in demo** tile on the
-  Albums page and there is something to watch and hear. It is [synthesised live](docs/MANUAL.en.md#the-built-in-demo)
+  Albums page and there is something to watch and hear. It is [synthesised live](docs/manual/demo.en.md)
   and never passes through the decoder.
 - **Use it in English or Simplified Chinese.** The interface follows your system language until you
-  [choose one](docs/MANUAL.en.md#interface-language).
+  [choose one](docs/manual/window.en.md#interface-language).
 
 Supported formats:
 
 | Codec | Files | What plays |
 | --- | --- | --- |
 | AC-4 | `.m4a`, `.mp4`, `.ac4` | Full A-JOC objects, stereo, 5.1 and 5.1.4 channel beds, and the compatible stereo mix of IMS |
-| [APAC](docs/MANUAL.en.md#apac-multichannel-playback) | `.m4a`, `.mp4`, `.caf` | Mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 |
-| [E-AC-3](docs/MANUAL.en.md#e-ac-3-playback-experimental-third-party) (experimental, third-party) | `.m4a`, `.mp4`, `.ec3`, `.eac3` | JOC objects and ordinary channels |
+| [APAC](docs/manual/formats.en.md#apac-multichannel-playback) | `.m4a`, `.mp4`, `.caf` | Mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2 |
+| [E-AC-3](docs/manual/formats.en.md#e-ac-3-playback-experimental-third-party) (experimental, third-party) | `.m4a`, `.mp4`, `.ec3`, `.eac3` | JOC objects and ordinary channels |
 
 ## Getting the app
 
@@ -124,12 +124,12 @@ the checksum and build information attachments do not need to be installed. You 
 5. Press Space to play or pause, and `J` or `L` to jump back or forward 5 seconds. Click the thumbnail on the left of
    the playback bar to open the **stage** and its 3D scene. Drag to orbit, `Shift` + drag to pan, scroll to zoom.
 
-From here the manual takes over: [keyboard shortcuts](docs/MANUAL.en.md#keyboard-shortcuts) ·
-[the stage](docs/MANUAL.en.md#the-stage) ·
-[the cubes and rings in the scene](docs/MANUAL.en.md#the-3d-scene) ·
-[visual settings](docs/MANUAL.en.md#visual-settings) ·
-[lyrics](docs/MANUAL.en.md#lyrics-and-covers) ·
-[headphone compensation](docs/MANUAL.en.md#headphone-compensation-hptf).
+From here the manual takes over: [keyboard shortcuts](docs/manual/window.en.md#keyboard-shortcuts) ·
+[the stage](docs/manual/window.en.md#the-stage) ·
+[the cubes and rings in the scene](docs/manual/scene.en.md) ·
+[visual settings](docs/manual/scene.en.md#visual-settings) ·
+[lyrics](docs/manual/lyrics.en.md) ·
+[headphone compensation](docs/manual/headphones.en.md).
 
 ## Choosing a playback mode
 
@@ -149,8 +149,10 @@ live and do not interrupt decoding of the current track.
 needs ordinary headphones, and depends on neither a system setting nor how many object slots a device
 can offer.
 
-Each mode is described in the [manual](docs/MANUAL.en.md#playback-modes): speaker layouts and renderers, the macOS
-Control Center Dolby Atmos label, custom HRTFs, the room renderer, headphone compensation and head tracking.
+Each mode is described in the [manual](docs/manual/playback.en.md): speaker layouts and renderers, the macOS
+Control Center Dolby Atmos label, custom HRTFs and the room renderer.
+[Headphone compensation](docs/manual/headphones.en.md) and [head tracking](docs/manual/head-tracking.en.md) have pages of
+their own.
 
 ## Platform support
 
@@ -182,7 +184,7 @@ Windows spatial sound format offers:
   versions provide only 16. The Dolby Atmos home theater (HDMI) path offers 20 on earlier versions
   too.
 - **Channel programmes** such as APAC 7.1.4 or 22.2 use one dynamic object per channel. When there are too few, the
-  player borrows the device's static speaker positions. See the [manual](docs/MANUAL.en.md#apac-multichannel-playback).
+  player borrows the device's static speaker positions. See the [manual](docs/manual/formats.en.md#apac-multichannel-playback).
 - Dolby Atmos requires **Dolby Access** to be installed and the matching spatial sound format enabled
   in Windows. The Windows Spatial Audio API itself does not mandate Dolby Atmos.
 
@@ -259,13 +261,13 @@ current track — the app keeps using the file handle it already opened.
 - Some AC-4 coding tools and layouts are not supported yet. Such a file does not play, but it can be inspected.
   IMS plays its compatible stereo mix.
 - APAC HOA does not play yet, and APAC files that use BWE2 cannot be decoded yet. See the
-  [manual](docs/MANUAL.en.md#apac-multichannel-playback).
+  [manual](docs/manual/formats.en.md#apac-multichannel-playback).
 - E-AC-3 plays through an experimental third-party decoder. A JOC file that cannot play as objects plays as channels,
-  and [Bitstream details says why](docs/MANUAL.en.md#e-ac-3-playback-experimental-third-party).
+  and [Bitstream details says why](docs/manual/formats.en.md#e-ac-3-playback-experimental-third-party).
 - The player applies no bitstream dynamic range control (DRC), dialogue enhancement, dialogue normalization
   (`dialnorm`) or extra downmixing.
 - A few files have no safe seek point, so their timeline cannot be dragged. Limits on file size and structure are in
-  the [manual](docs/MANUAL.en.md#file-limits).
+  the [manual](docs/manual/formats.en.md#file-limits).
 - The 3D scene draws at most 22 objects at a time. The others still play.
 - The spatial result ultimately depends on the content, the OS settings and the output device.
 

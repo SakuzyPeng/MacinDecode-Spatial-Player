@@ -634,7 +634,7 @@ MSVC 构建会自动查找 `rc.exe`。
 首包沿用发送端参考。仅在追踪有效时用 `R` 设本地参考，`H` 保持期间继续收包。消息没有采样时钟或序号，
 以本机读到有效报文的时间计算超时。平滑默认 10 ms（0–50 ms），超时默认 100 ms（50–500 ms）。
 相同角度的新报文也刷新渲染保活。超时后冻结已经呈现的姿态并停止保活，收到有效报文才恢复。
-Windows 仅在有效追踪期间请求 1 ms 定时精度。使用方法见[操作手册](MANUAL.md#osc-头追)。
+Windows 仅在有效追踪期间请求 1 ms 定时精度。使用方法见[操作手册](manual/head-tracking.md#osc-头追)。
 
 ## PoseBridge 内置设备头追
 
@@ -683,7 +683,7 @@ PoseBridge 的 YXZ/XYZW 不是播放器的物理 ZXY/WXYZ。以其语义 Euler �
 - PoseBridge CLI：`--mount=-y,+x,+z`。
 
 记录缘由是最初测试用单位映射下，点头表现为侧倾。此记录只对应当前安装方向，不作为该型号的通用默认值；
-重新安装后应核对各轴方向。界面操作见[手册的 PoseBridge 部分](MANUAL.md#posebridge-传感器)。
+重新安装后应核对各轴方向。界面操作见[手册的 PoseBridge 部分](manual/posebridge.md)。
 
 ### 主观使用反馈（2026-09-20）
 

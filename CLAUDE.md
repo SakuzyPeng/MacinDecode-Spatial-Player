@@ -63,9 +63,12 @@ enhancement), `docs/POSEBRIDGE-MAGNETIC.md` (magnetic calibration guidance, the 
 `docs/I18N.md` (interface translations: the catalogs, `tr`, the UI-thread language).
 
 Two user-facing pairs, each of which a user-visible change lands in both halves of: `README.md` /
-`README.en.md` (install, quickstart, platform support, FAQ, building) and `docs/MANUAL.md` /
-`docs/MANUAL.en.md` (the interface reference — the 3D scene, every Visual settings switch and what it
-reads, the playback modes in depth).
+`README.en.md` (install, quickstart, platform support, FAQ, building) and the manual (the interface reference — the
+3D scene, every Visual settings switch and what it reads, the playback modes in depth). `docs/MANUAL.md` /
+`docs/MANUAL.en.md` are only its contents page. The text is in `docs/manual/`, one topic to a file, each as `<topic>.md`
+(Chinese) and `<topic>.en.md` with the same headings in the same order: `window`, `scene`, `lyrics`, `playback`,
+`headphones`, `head-tracking`, `posebridge`, `formats`, `export`, `demo`. A new or renamed section goes into both
+contents pages too. Link to the topic file, not to the contents page.
 
 Keep the README short. Reference material about the UI belongs in the manual and the README links into it. **A new
 feature gets one or two sentences there, saying what it does for the listener, and a link.** Renderer and decoder

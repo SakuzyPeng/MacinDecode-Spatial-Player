@@ -1,7 +1,7 @@
 # README artwork
 
-Eleven SVGs illustrate the Chinese and English READMEs,
-[`docs/MANUAL.md`](../../docs/MANUAL.md) and its English twin: the animated
+Eleven SVGs illustrate the Chinese and English READMEs and the
+[user manual](../../docs/MANUAL.md) in both languages: the animated
 scene, nine static diagrams that annotate what the player draws, and one more
 animation for the single thing a still picture cannot show. All of them follow
 the palette and geometry in `src/theme.rs` and `src/scene3d/`.

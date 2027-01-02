@@ -1,7 +1,7 @@
 # 传感器增强验证记录（2026-09-21）
 
 这是一次验证的记录，数字和版本都停在当时，不随代码更新。现在使用的 PoseBridge 版本以根 `Cargo.toml` 的 `rev` 为准，
-行为说明见[手册](MANUAL.md#传感器端增强)，实现在 `src/posebridge/enhancement.rs`。
+行为说明见[手册](manual/posebridge.md#传感器端增强)，实现在 `src/posebridge/enhancement.rs`。
 
 当时的实现固定到 PoseBridge 0.5.0 提交 `b8b6a415ecdff8a0e1f2fdd0979798d80f84ad21`。
 Player 验证代码提交为 `98bf6ecb237adc196fb9c1e3050ef7537ae04e43`。
