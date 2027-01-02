@@ -41,6 +41,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
   - [OSC head tracking](#osc-head-tracking)
 - [APAC multichannel playback](#apac-multichannel-playback)
 - [E-AC-3 playback (experimental, third-party)](#e-ac-3-playback-experimental-third-party)
+  - [Object binding diagnostics](#object-binding-diagnostics)
 - [Exporting the object view](#exporting-the-object-view)
 - [Looking inside a file](#looking-inside-a-file)
   - [File limits](#file-limits)
@@ -164,7 +165,7 @@ there. Double-click a song in it to go on with it.
 ### Albums, songs, artists, search and favourites
 
 - **Albums** is a poster wall: square covers, each over a band with the album, its codec badge ("+1" when it
-  has more than one codec), the artist and the year. Each row spans four navigation cells. The number of
+  has more than one codec), the artist and the year. The number of
   columns adjusts when you resize the window or open the queue. The built-in demo has a tile of its own, badged
   **Live synthesis** so it is never read as a decode. Along the top: a codec filter (All / AC-4 / E-AC-3 /
   APAC / Demo), posters or a list, and **Add folder…**. Click an album to open it; double-click to play it.
@@ -265,13 +266,13 @@ again, click **×** or press `Esc` to return to the large cover.
   queue and the underruns. A warning stands above them in full. **Copy report** copies every reading together with the
   version, the system and the compiled features, ready to paste into a bug report.
 
-The middle column starts with a 57 px scene toolbar showing the listener's heading (a square indicator
+The middle column starts with the scene toolbar, showing the listener's heading (a square indicator
 and the yaw), sit down / stand up, the reference-frame counts, **Lyrics**, **Meters**, **Export**, and the
 `...` menu (diagnostics, the meter bank switch, **Visual settings…**). The 3D scene fills the rest, where every
 object's position is drawn live. The camera group stays centred. When space runs out, Reset and projection move into the View menu first; the counts shorten to **Scene** and **Head** and then move into the menu; the views themselves go last. Use **Meters** when visible or toggle the meter bank in `...`. **Lyrics** and **Recenter** can also move into the menu.
-Opening the **meter bank** adds a 196 px column on the right: the title and both
-units on top, one row per object sharing the height (scrolling when there are many), and a fixed 93 px block
-for two LFE channels at the bottom, "—" where a channel is absent. See [the meter bank](#the-meter-bank).
+Opening the **meter bank** adds a column on the right: the title and both
+units on top, one row per object sharing the height (scrolling when there are many), and two fixed rows
+for LFE at the bottom, with "—" for an absent channel. See [the meter bank](#the-meter-bank).
 In a narrow window with the
 lyrics panel open, the column gives way to the scene. Back, the title and the controls move to a band along
 the bottom. Without room for text only the mark of a message remains; hover over it to read the message. Pressing the queue button then closes the lyrics panel and restores the sidebar.
@@ -456,7 +457,7 @@ Below that crossover a footprint is **invisible** in `ORTHO` + `TOP`. Perspectiv
 by parallax — by more the further the object sits from the view axis — and the footprints come back.
 So when something is missing from a straight-down view, try the projection toggle first.
 
-Click **Sit down** beside **Object scene** to bring up the chair and seat the listener. Click **Stand up** to reverse the animation. Both work while playback is paused.
+Click **Sit down** in the toolbar to bring up the chair and seat the listener, and **Stand up** to go back. Both work while playback is paused. In [the room view](#the-room-view) the listener always sits, so the button is not there.
 
 **At most 22 objects are drawn at once.** Past that, the bottom left says how many were left out —
 left out of the picture, not out of the audio.
@@ -581,7 +582,7 @@ lyrics nor artwork keep the object view.
 | Layout | Display | Additional artwork on stage |
 |---|---|---|
 | Off | Lyrics hidden | None |
-| Subtitles | A 92 px band under the scene, split from it by one rule | Optional front wall |
+| Subtitles | A band under the scene | Optional front wall |
 | Screen | Two-line display in 3D | Optional artwork on the left |
 | Wall | Full page in 3D | Inside the display |
 | Page | Light lyrics-only page | Left in wide views, above in narrow views |
@@ -654,9 +655,9 @@ track. If the link fails, the player warns you and resumes automatic lookup. **R
 the active file, or the media file for embedded lyrics. Click **Reload** after editing a file.
 
 Change **Offset** in steps of 100 or 500 ms or enter an exact value. Positive values show the
-words earlier. Negative values delay them. **0** clears the manual adjustment. **File** shows
-the offset in the lyrics file and **Effective** shows the sum. Click **Align next**
-as you hear the line shown under **Next** begin.
+words earlier. Negative values delay them. **0** clears the manual adjustment and keeps the one in the
+lyrics file. **Total**, below the offset, is the sum of the two. Hover over it to see the file's own.
+Click **Align next** as you hear the line shown under **Next** begin.
 The reader accepts UTF-8, Unicode with a BOM and GBK. It supports line timing, inline square
 or angle brackets for words, same-time translations and LyricsX translation rows.
 Lines without word timing light up together. Browse plain text with **Line** at the bottom of the lyrics panel,
@@ -698,7 +699,7 @@ the meter bank start off. Each switch is independent, and the player remembers y
 
 ### Element labels (IDs)
 
-Channel-based audio shows the source channel name on all six cube faces, for example `L`, `Rs` or `Ltf`. LFE cabinets also carry their source channel names. Dynamic objects keep their one-based scene numbers. Each cube face has a 17×17 grid of square dots. One-, two- and three-character labels use the same centred 5×7 lettering. Longer names can wrap, and digits retain their seven-segment shapes. Exported videos use the same labels.
+Channel-based audio shows the source channel name on all six cube faces, for example `L`, `Rs` or `Ltf`. LFE cabinets also carry their source channel names. Dynamic objects show their scene numbers, counted from 1. Longer channel names wrap. Exported videos use the same labels.
 
 Labels follow the cube through occlusion and fading. Scene-relative objects use black lettering and head-locked objects use white. Hiding level nameplates leaves these labels in place.
 
@@ -734,8 +735,7 @@ fades; each measurement window retains its own silence timer. Trails retain both
 so changing units still shows what was measured at each breadcrumb.
 
 All channels use the same K-weighting before rendering, including metadata gain and excluding
-master volume, with reference-implementation checks. These are individual channel diagnostics,
-not a programme loudness sum. The LFE nameplate is anchored above its fixed front-wall cabinet.
+master volume. These are individual channel diagnostics, not a programme loudness sum. The LFE nameplate is anchored above its fixed front-wall cabinet.
 
 ### Fading persistently silent objects
 
@@ -777,7 +777,7 @@ Each row has four marks. Hover over the **Meter bank** heading to see the legend
 A bar far short of the tick is the footprint's "positioned, gained, and nothing in the track" case
 again, read exactly here rather than by eye.
 
-**The button in the header switches the unit, and its label is the unit you are looking at:**
+**The header offers both units side by side, with the current one pressed:**
 
 - **`dBFS`** — fast levels for every channel: a 30 ms window with meter ballistics.
 - **`LUFS-M`** — K-weighted momentary channel loudness over the full 400 ms window,
@@ -831,8 +831,8 @@ When the [Room binaural renderer](#room-binaural) is selected, **Settings → Vi
 - **Objects are drawn where they actually sound.** Mapped to metres by the scene unit (each
   direction to its own wall when it is Automatic), a source beyond a wall is pulled back inside
   along its own direction, and the scene draws it there; its nameplate, drop
-  line, footprint and trail follow. A head-locked source keeps its head-relative distance when
-  the listener turns.
+  line, footprint and trail follow. The place the content asked for is not drawn. A head-locked source
+  keeps its distance from the listener when the head turns.
 - **With virtual speakers** the room shows the speakers unless **Stage shows** is set to **Objects** (see [Room binaural](#room-binaural)).
   Head-locked objects then stay put when the head turns, because they play from the speakers.
 - With automatic mapping, a calibrated room shows fixed APAC speakers at the positions used by the
@@ -902,25 +902,46 @@ switching to it. The sidebar and the selected section scroll independently.
 
 Discrete 7.1.4, 9.1.6 and 22.2 programmes use their own layout automatically. Mono and stereo use the centre or front pair of a 5.1 bed, with the other channels silent. The Windows endpoint carries 7.1 in a 7.1.4 bed. Rare extended channels without a corresponding system speaker retain their nominal direction.
 
-**The bed layout for objects** is chosen on the `Speakers` page: 7.1.4 (default), 9.1.6 or 22.2. **Speaker renderer**
-on the same page selects SAF VBAP (default) or Triple Balance. Windows follows the active endpoint format. See [speaker renderer](#speaker-renderer).
+Object audio is rendered to a speaker bed first and then handed to the system. Under **Settings → Speakers / System**, choose the
+bed's **Speaker layout** (7.1.4 by default) and the **Speaker renderer** that fills it. See [speaker renderer](#speaker-renderer).
 
-**LFE routing** appears for object audio using SAF VBAP with **22.2** output on macOS. By default the player copies a lone audible LFE to both outputs at `1/sqrt(2)` each. When both LFEs have signal, each passes through at its original level. Direct always preserves the original channel assignment.
+**LFE routing** appears on macOS only and can be changed when SAF VBAP renders object audio to **22.2**. Otherwise it reads
+Not applicable. **Equal-power copy** (the default) sends a lone audible LFE to both outputs at `1/√2` each. When both LFEs have
+signal, each passes through at its original level. **Direct** always keeps the original channels.
 
 **The macOS Control Center Dolby Atmos label only works with 7.1.4 system spatial audio output**; it
-does not work with 9.1.6 or 22.2. The Control Center Atmos label assist is enabled by default and can
-be turned off while retaining system spatial audio and head tracking. The helper uses a continuous
-timeline of about 24 hours to avoid the frequent player-item transitions that could interrupt AirPods
-playback with the former 30-second loop. **The audio itself is rendered exactly as before.** See
-[playback integration](MACINRENDER.md) (in Chinese).
+does not work with 9.1.6 or 22.2. **Control Center Atmos label** is on by default. Turning it off keeps system spatial
+audio and system head tracking. It only changes how the system identifies the content. **The audio itself is rendered the same.**
 
 ### Speaker renderer
 
-For object audio in system spatial mode, **Speakers → Speaker renderer** selects SAF VBAP or Triple Balance. SAF VBAP is the default. On macOS it uses Apple geometry and Triple Balance uses standard geometry. On Windows both use a preset for the active endpoint format. Spatial sound off, Windows Sonic, Dolby Atmos for Headphones and DTS Headphone:X have presets. Home theater and unknown formats use standard geometry. The player leaves the system format unchanged. The default is 7.1.4. Other choices are 9.1.6 and 22.2. On Windows, a compatible endpoint also offers 8.1.4.4 with back center, four height and four bottom speakers, and one LFE. It uses no dynamic objects. If a selected 8.1.4.4 bed becomes unavailable, the player holds the current position and layout. Reconnect a compatible default endpoint or select another layout to resume with the previous transport state. Discrete programs continue to use their source bed. This preference does not change software binaural rendering or Windows object passthrough.
+For object audio in system spatial audio, choose SAF VBAP (the default) or Triple Balance under **Settings → Speakers / System →
+Speaker renderer**. Programmes in discrete channels always keep their own layout, and software binaural and Windows object
+passthrough are not affected. Switching prepares a new output and then goes on from the current position. If that fails, the
+previous settings stay.
 
-Triple Balance becomes available after the background playback probe succeeds. Its LFE is carried by a complete 7.1.2 bed with nine silent lanes; ordinary objects remain separate. LFE-bearing input and 22.2 output require 48 kHz. Triple Balance uses one LFE bus in all these layouts. After applying gain and mute, a lone audible input passes at its original level. Blocks with two audible inputs use `(LFE1 + LFE2) / √2`. In 22.2 the combined signal goes to the first LFE output. The routing selector is hidden. Source Z must be nonnegative for 7.1.4/9.1.6; 8.1.4.4 and 22.2 support lower channels. With **Metadata compatibility** off (the default), an unsupported position or head lock stops playback and the warning on the stage identifies the object and frame. Changing algorithms prepares a new output and resumes at the current position on success; a preparation failure keeps the previous settings.
+**Layouts**: 7.1.4 by default, with 9.1.6 and 22.2 as the other choices. When the default Windows endpoint has all 17 static
+channels you can also choose 8.1.4.4: back center, four height and four bottom speakers and one LFE, without using any dynamic
+objects. If the endpoint changes to one that cannot carry a chosen 8.1.4.4, the player holds the position and keeps the layout.
+Reconnect a compatible endpoint or choose another layout to go on from there, playing or paused as before.
 
-**Settings → Speakers / System → Metadata compatibility** keeps Triple Balance selected. It clamps finite object coordinates to the layout bounds and treats head-locked objects as scene-relative, so they no longer follow the listener’s head. The source file and scene inspector retain the authored metadata. Sample rate and LFE requirements still apply. The built-in demo checks its below-plane bass and head-locked violin before starting; enable compatibility to play it with Triple Balance. Other tracks are checked as their objects and updates arrive.
+**Speaker positions**: on macOS, SAF VBAP uses Apple's geometry and Triple Balance a standard one. On Windows both follow the
+spatial sound active on the default endpoint. There is a preset for spatial sound off, Windows Sonic, Dolby Atmos for
+Headphones and DTS Headphone:X. Home theater and unknown formats use the standard geometry. **System geometry** on the settings page says
+which one is in use and why. The player leaves the system's spatial sound setting alone.
+
+**Limits of Triple Balance**:
+
+- You can choose it once the player has checked in the background that it plays the selected layout.
+- Programmes with LFE and 22.2 output need 48 kHz.
+- It has one LFE output. Two audible LFEs are combined as `(LFE1 + LFE2) / √2`, and a lone one keeps its original level.
+- 7.1.4 and 9.1.6 have no lower layer, so objects below ear height cannot play there. Objects that move with the head
+  cannot play in any layout. At such an object playback stops, and the warning on the stage gives its number, the sample frame and the reason.
+
+**Metadata compatibility** lets Triple Balance play these programmes. The player limits positions to the bounds of the layout
+and treats head-locked objects as fixed in the scene, so they no longer turn with your head. The source file and the scene view
+keep the original metadata, and the sample rate and LFE limits still apply. The built-in demo has both kinds of object and is
+checked before it starts.
 
 ### Software binaural and HRTFs
 
@@ -928,14 +949,13 @@ The built-in SADIE II D1 works out of the box. To use your own HRTF, pick a SOFA
 it is copied into the `sofa/` folder in the app's data directory, so later you can select it straight
 from the list.
 
-The list shows two states: **available** means the file can be selected, **in use** means the current
-binaural renderer has successfully loaded it. Loading failures show a specific error.
+Each file shows its state on the right: **available** can be selected, **Selected** is chosen but not running yet, and **in use** means
+the binaural renderer has loaded it. **missing** and **unreadable** files cannot be selected. Loading failures show a specific error.
 
 The SOFA list uses the space available in the window. It scrolls independently and opens at the selected file.
 
-Large SOFA datasets use accelerated triangulation and sparse interpolation tables, with a separate
-geometry cache. Seeking, repeating and changing tracks reuse the prepared HRTF when the output format
-is compatible, preserving all measurement directions and the interpolation resolution.
+The first load takes longer for a larger file. After that, seeking, repeating and changing tracks reuse the prepared HRTF
+as long as the output format is compatible.
 
 #### Room binaural
 
@@ -1052,9 +1072,8 @@ ceiling, and switching profiles crossfades without interrupting playback.
 
 Find your headphone model on the [AutoEq website](https://autoeq.app/) and download a parametric EQ
 text profile, then choose **Import…** in **Settings → Headphones**. The player accepts AutoEq's `ParametricEQ.txt`
-format. The file you pick is copied into the `hptf/` folder in the data directory and listed with the
-same **available** / **in use** states as a SOFA.
-In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** to clear all missing entries in that list.
+format. The file you pick is copied into the `hptf/` folder in the data directory and listed with the same states as a SOFA.
+In either list, click **Forget** beside a missing file to remove its entry, or **Clear missing** above the list to clear them all.
 
 The profile list shows three rows at a time, with two profiles to a row in a wide window, and supports scrolling and filtering. The graph below plots the profile's response with the preamp and any applied automatic trim
 folded in, so full scale is the top rule and you can see what it lifts and how much headroom is left.
@@ -1117,7 +1136,7 @@ policies use a scene-relative fallback with diagnostics.
 
 One arc breathes and one is rigid — **the one that breathes is the change your ears hear**.
 
-**Listener orientation** is adjusted on the `Head` page, and where it comes from depends on the mode:
+**Listener orientation** is adjusted under **Settings → Head Tracking**, and where it comes from depends on the mode:
 
 | Mode | Orientation from |
 | --- | --- |
@@ -1182,8 +1201,7 @@ and clears the local forward direction. The player remembers the source, port an
 
 ### PoseBridge sensors
 
-Choose **Head → Head orientation → PoseBridge sensor**. The player embeds the device library;
-no separate bridge application is needed. BWT901BLECL5.0 BLE and USB inputs are supported on macOS and Windows.
+Choose **PoseBridge sensor** under **Settings → Head Tracking → Head orientation**. No separate bridge application is needed. BWT901BLECL5.0 BLE and USB inputs are supported on macOS and Windows.
 
 **Head Tracking** then shows a read-only 3D listener with the live angles under it, beside the device, enhancement,
 smoothing and expiry controls. The **Sensor** cell scans, connects and says what the sensor is doing.
@@ -1219,23 +1237,9 @@ A motion under 20°, one that turned about more than one axis, one performed in 
 and two motions landing on the same axis are each refused with the reason and repeated rather than
 averaged in. The check never writes anything to the sensor.
 
-The **WT901BLE68 (BWT901BLECL5.0)** used here has the following recorded mounting, dated 2026-09-20:
-
-| Device field | Sensor axis |
-| --- | --- |
-| Right | **−Y** |
-| Forward | **+X** |
-| Up | **+Z** |
-
-Both saved BLE and USB profiles have been checked against this mapping. The player's `mounting` value is `[-2, 1, 3]`;
-the equivalent standalone PoseBridge CLI argument is `--mount=-y,+x,+z`.
-The initial `+X / +Y / +Z` identity mapping made nodding appear as sideways tilt in this setup; use the recorded mapping for this mounting.
-That is exactly the case **Mounting check** above now names directly.
-Disconnect before changing the axes, then Connect and Recenter. This record applies to the device's current physical mounting;
-after remounting, check that nodding changes Pitch, sideways tilt changes Roll, and all three signs are correct. BLE and USB profiles are saved separately.
-
-**User feedback (2026-09-20):** this WT901BLE68 was subjectively responsive enough at **20 Hz**, including in comparison
-with **AirPods Max in wired mode**. This feedback applies to the current mounting and playback chain; it does not include a measured end-to-end latency in milliseconds.
+**Nodding that shows up as a sideways tilt** means the sensor axes are wrong, which is exactly what **Mounting check** finds. Check again after
+moving the sensor: nodding should change pitch, tilting sideways should change roll, and all three signs should be right. BLE and USB
+device settings are saved separately.
 
 Smoothing defaults to 10 ms (0–50 ms). Freeze after defaults to 100 ms (50–500 ms).
 For a slow device (for example 10 Hz), explicitly raise its rate or choose a freeze threshold longer than its sample interval; the player never changes the rate automatically.
@@ -1283,7 +1287,7 @@ Changes to rate, output format and fusion in **Device setup** start as a draft.
 Settings changed elsewhere after the read, a cancellation and a partial write are each reported as such; an unfinished
 change is never shown as done. **Discard edits** throws the draft away and does not undo anything already written.
 Switching between nine- and six-axis fusion can move the sensor's reference direction. **Apply changes** writes these
-settings only: it does not calibrate, zero or save to Flash, which is what the `Maintenance` page is for.
+settings only: it does not calibrate, zero or save to Flash. The **Maintenance** tab does that.
 
 #### Preparing enhanced data
 
@@ -1292,9 +1296,8 @@ The timestamps and angular velocity that enhancement needs come with a different
 without touching the rate, and once the write succeeds switches acquisition to **Read current stream format**. It
 changes the draft only: apply it with **Apply changes** as above, then **Connect**.
 
-The 30-byte **0xE4** full inertial frame (0xA4 plus acceleration) works at 20 Hz only, and stays out of the presets
-until it has passed hardware acceptance over USB and BLE. A device already sending acceleration in the Motion format
-still shows it in Diagnostics, but without timestamps nothing is predicted.
+A device already sending acceleration in the Motion format still shows it under **Diagnostics**, but without timestamps
+nothing is predicted.
 
 #### Diagnostics
 
@@ -1319,14 +1322,14 @@ device operation.
 
 #### Calibration, zeroing and saving
 
-These live on the `Maintenance` page. Each opens a confirmation dialog saying what it will do, and none
+These live on the **Maintenance** tab. Each opens a confirmation dialog saying what it will do, and none
 of them joins **Apply changes**.
 
 - **Calibration and reference** — nothing here saves to Flash. **Zero yaw** needs six-axis mode, which the player
   will not switch to for you; **Accelerometer** calibrates with the sensor level and still.
 - **Saved device settings** and **Angle reference** — these write what the device keeps, and their buttons are in the
   warning colour: **Save settings**, **Restore defaults** and **Set and save**.
-- **Magnetic calibration…** leads to the Magnetic page below, since magnetic calibration does not start here.
+- **Magnetic calibration…** leads to the **Magnetic** tab below, since magnetic calibration does not start here.
 
 **Connect** again by hand afterwards. Results are reported as sent, read back, completion observed and persistence.
 Those say the command arrived and the register changed — not that a calibration is accurate, nor that it survives a
@@ -1374,8 +1377,8 @@ up or down, turn it left or right, roll it left or right. The square is the fiel
 field holds still, so the square moves *against* the headset — follow the words, not the square. An instruction stays
 a moment before another replaces it, so two nearly equal motions do not flicker. When the readings lie close to one
 plane, as a headset only ever turned about one axis leaves them, the page says so: no centre can be fitted through a
-ring, and the rows that axis cannot reach stay empty. Spread is marked against 3 % and 8 %, provisional until measured
-on real headsets.
+ring, and the rows that axis cannot reach stay empty. The spread is shown against two reference marks, 3 % and 8 %, which are
+provisional for now.
 
 ![Following an instruction: the field is an arrow fixed in the room, 50° right of where the headset first faces. After turning the headset 30° to its left, as Turn it to its left asks, the field has not moved and its bearing from the headset is 80°; in the grid row below, the square has moved one column right, into the outlined cell.](../assets/readme/magnetic-turn.svg)
 
@@ -1421,7 +1424,7 @@ first jump beyond them the player reads forward to the target, which may take a 
 ## E-AC-3 playback (experimental, third-party)
 
 Add or drop an MP4/M4A with E-AC-3, or a raw `.ec3` or `.eac3` file. E-AC-3 is decoded by a third-party
-decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC/tree/ae8edb718308513eb520af114bfccf0ee23f2597), not by this project's own Core, so the whole path is marked
+decoder, [a fork of OpenJOC](https://github.com/SakuzyPeng/OpenJOC), not by this project's own Core, so the whole path is marked
 **experimental**: wherever the decoder is named it reads `OpenJOC · Experimental third-party`. When an MP4
 also carries AC-4, the AC-4 track plays; an APAC track keeps the APAC route. Encrypted tracks are not supported.
 
@@ -1436,6 +1439,15 @@ track. The playback status and the **Playback** row in **Bitstream details** sho
 
 All three modes **ignore bitstream dialogue normalization (`dialnorm`) and dynamic range control (DRC)**.
 JOC object playback preserves the object gains in the mix.
+
+**Seeking**: an MP4 can be dragged as soon as it opens, a raw stream once its duration appears. Channels and the
+compatibility mode land almost at once. JOC object mode sometimes resumes from checkpoints built in the background, so a
+first jump past them can take longer. A decode failure mid-track reports the access unit and time.
+
+### Object binding diagnostics
+
+These rows appear in **Bitstream details** for unusual streams only. You do not need them for playback, but they help in a
+problem report.
 
 An **Object binding** row appears only for two known kinds of stream: OAMD carrying an opaque `warp=3` trim
 element whose carrier deviations are a strict subset of OpenJOC's compatibility profile, and legacy Flat 7.1
@@ -1454,13 +1466,6 @@ fails the check. **OAMD objects** gives the bed or ISF and dynamic object counts
 the result under strict ETSI syntax. **OAMD sample offset** gives the offset in samples and **JOC carrier
 deviations** lists the carrier fields that differ from ETSI requirements. These six rows describe the metadata
 and contain no audio. Copy them into a problem report. The file itself is usually unnecessary.
-
-**Seeking**: an MP4 can be dragged as soon as it opens; a raw stream needs its access units counted first,
-and the timeline unlocks when the duration appears. Channel and I0 modes restore filter history from the
-access unit before the target and land almost at once. JOC object mode can also start near the target when
-it meets consecutive complete object updates; content that carries mixing coefficients forward or ramps
-across frames resumes from in-memory checkpoints built in the background, so a first jump past them can take
-longer. A decode failure mid-track reports the access unit and time.
 
 ## Exporting the object view
 
@@ -1551,7 +1556,7 @@ surroundings**, which decides whether the objects around it are drawn in the bot
 Under **Output → Audio track**, choose the audio to include in the MP4 or MOV.
 
 - **Binaural** exports a stereo mix for headphones.
-- **Original** uses the bundled GPAC library to copy AC-4, E-AC-3 or APAC audio packets with their spatial data, without re-encoding.
+- **Original** copies the source's AC-4, E-AC-3 or APAC audio packets with their spatial data, without re-encoding.
 - **Dual** includes both as separate, selectable tracks.
 - **Video only** exports the picture alone.
 
@@ -1635,15 +1640,15 @@ shows the result. Except for the clip range, export settings are kept across res
 
 **No playback required.** Two ways in:
 
-- **Bitstream details** opens a window for the selected playlist item or a sidebar panel for the current track on the stage. It shows the container, presentation, object
+- **Bitstream details** opens a window for the selected playlist item, or the **Stream** tab for the current track on the stage. It shows the container, presentation, object
   count, LFE channel, bit rate and more. APAC files show their own metadata — layout, channels,
   sample rate — rather than AC-4's fields. E-AC-3 files show the decoder, container, encoded layout,
   actual playback mode and sample rate, plus **I0 compatibility playback** and **Object binding** when
   they apply (see [E-AC-3](#e-ac-3-playback-experimental-third-party)).
-- The stage's **Status** tab — buffering, decode and output state. The **`...`** menu next to the scene
-  heading opens it too, beside output compatibility notices and the software-binaural shortcut. The menu button
-  changes color when a notice is available, without taking a separate row above the scene.
-  Diagnostics help distinguish a file problem from a device problem.
+- The stage's **Status** tab shows buffering, decode and output state, which tells a file problem from a device problem.
+  The **`...`** menu at the right end of the scene toolbar opens it too. The menu button changes colour when some objects cannot
+  follow your head on this output, or can only be treated as fixed in the scene. The menu explains it, and in the first case
+  offers **Use software binaural**.
 
 The order to check things in when there is no sound is in the README's [FAQ](../README.en.md#faq).
 
@@ -1667,8 +1672,12 @@ For developers, the design docs are written in Chinese and describe how the code
 than how to use it:
 [architecture](ARCHITECTURE.md) ·
 [playback integration (MacinRender)](MACINRENDER.md) ·
-[Windows decode](WINDOWS_DECODE.md) ·
+[decoding contract](WINDOWS_DECODE.md) ·
 [Windows Spatial Audio](WINDOWS_SPATIAL_AUDIO.md) ·
 [playlists and persistence](PLAYLISTS.md) ·
-[data directory and SOFA](STORAGE.md) ·
+[data directory and managed folders](STORAGE.md) ·
+[library and interface rules](LIBRARY_PLAN.md) ·
+[interface translations](I18N.md) ·
+[sensor-side enhancement](POSEBRIDGE-ENHANCEMENT.md) ·
+[magnetic calibration](POSEBRIDGE-MAGNETIC.md) ·
 [packaging and CI](PACKAGING.md)

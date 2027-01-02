@@ -3,8 +3,8 @@
 //! The three combo boxes on the device page cannot be checked by reading them.
 //! A wrong choice is only found by moving, and what it looks like is nodding
 //! that reads as a sideways tilt — which is what happened to this project's own
-//! first mounting, and is recorded in the manual because listening was the only
-//! way it was caught.
+//! first mounting, and is recorded in `docs/MACINRENDER.md` because listening was
+//! the only way it was caught.
 //!
 //! It is arithmetic instead. A physical motion turns about exactly one head
 //! axis: a nod about right, a shake about up, a tilt about forward. The
@@ -269,8 +269,8 @@ mod tests {
     /// about a mapping.
     const IDENTITY: [i8; 3] = [1, 2, 3];
 
-    /// The mounting the manual records for this project's own WT901BLE68,
-    /// reached after the identity one made nodding read as tilt.
+    /// The mounting `docs/MACINRENDER.md` records for this project's own
+    /// WT901BLE68, reached after the identity one made nodding read as tilt.
     const RECORDED: [i8; 3] = [-2, 1, 3];
 
     fn turn(motion: Motion, degrees: f32) -> Quaternion {
@@ -378,8 +378,8 @@ mod tests {
         }
     }
 
-    /// The case the manual records: the identity mounting was in use, and
-    /// nodding came out as tilt. Feeding that back has to produce the mounting
+    /// The case `docs/MACINRENDER.md` records: the identity mounting was in
+    /// use, and nodding came out as tilt. Feeding that back has to produce the mounting
     /// that was eventually found by ear.
     #[test]
     fn a_wrong_mounting_is_corrected_from_how_its_motions_came_out() {

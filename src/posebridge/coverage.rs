@@ -770,7 +770,7 @@ mod tests {
         let reading = [1.0, 2.0, 3.0];
         let identity = headset_axes([1, 2, 3], reading).unwrap();
         assert!(norm(sub(identity, reading)) < 1e-12);
-        // The mounting the manual records for this project's own sensor:
+        // The mounting `docs/MACINRENDER.md` records for this project's sensor:
         // right is sensor −Y, forward is sensor +X, up is sensor +Z.
         let recorded = headset_axes([-2, 1, 3], reading).unwrap();
         assert!(norm(sub(recorded, [-2.0, 1.0, 3.0])) < 1e-12);

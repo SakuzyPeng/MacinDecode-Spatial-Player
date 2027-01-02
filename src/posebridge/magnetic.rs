@@ -435,7 +435,8 @@ mod tests {
     /// The session hands over sensor axes; the grid is drawn in headset axes.
     #[test]
     fn readings_are_turned_into_headset_axes() {
-        // The mounting the manual records: right is sensor −Y, forward sensor +X.
+        // The recorded mounting (`docs/MACINRENDER.md`): right is sensor −Y,
+        // forward sensor +X.
         let mut run = Run::new(device([-2, 1, 3])).unwrap();
         let along_sensor_x = sample(1, Monitoring, [40.0, 0.0, 0.0], [0; 3]);
         let session = run.absorb(batch(vec![along_sensor_x], true));
