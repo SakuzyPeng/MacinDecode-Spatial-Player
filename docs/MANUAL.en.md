@@ -43,6 +43,7 @@ headphone compensation appears in only one of them, see [playback modes](#playba
 - [E-AC-3 playback (experimental, third-party)](#e-ac-3-playback-experimental-third-party)
 - [Exporting the object view](#exporting-the-object-view)
 - [Looking inside a file](#looking-inside-a-file)
+  - [File limits](#file-limits)
 - [Further reading](#further-reading)
 
 ## The window
@@ -1393,13 +1394,29 @@ On macOS, run the packaged `.app` with its Bluetooth usage description and allow
 
 ## APAC multichannel playback
 
-Add or drop an APAC CAF, M4A or MP4 file. The player identifies the codec from its contents and decodes it with [MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core), CAC enabled. Supported discrete layouts are mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2. HOA and unrecognized layouts report an explicit error. DRC, loudness and scene/renderer metadata are not applied. Container restrictions follow the Core: CAF and nonfragmented single-audio-track MP4/M4A.
+Add or drop an APAC CAF, M4A or MP4 file. The player identifies the codec from the file's contents and decodes it with
+[MacinDecode-APAC-Core](https://github.com/SakuzyPeng/MacinDecode-APAC-Core).
 
-System spatial audio sends an APAC 22.2 track to 22.2 even with a saved 7.1.4 layout, Triple Balance renderer or equal-power LFE copy setting. All 22 main channels and both LFE channels keep their assignments. On macOS the CICP_13 output names the two LFE slots LFE2 and LFE3. Software binaural still renders for headphones. Windows object passthrough has one LFE destination: a lone audible input passes through at unity, while two audible inputs are folded as `(LFE1 + LFE2) / sqrt(2)`. Windows system 22.2 output retains the native backend's documented final LFE fold-down.
+- **Layouts**: mono, stereo, 5.1, 7.1, 7.1.4, 9.1.6 and 22.2. HOA can be inspected but does not play yet. An
+  unrecognized layout reports an error.
+- **Files**: CAF, and nonfragmented MP4/M4A with a single audio track.
+- **BWE2 is not decoded yet**: the decoder's default build leaves out BWE2 numerical restoration, whose tables are not
+  distributed with the source. A file with active BWE2 frames fails to decode with `bwe2-unavailable`.
+- **Metadata that is not applied**: DRC, loudness, scene and renderer metadata.
 
-Windows object passthrough first tries one dynamic object for each of the 22 main channels. On an endpoint with 20 dynamic slots and a 7.1.4 static bed, it sends 11 channels to matching static speakers and keeps the other 11 at their source positions as dynamic objects. The output dropdown shows the split. Static positions cannot rotate with the listener, so the player keeps the entire layout fixed until all channels can use dynamic objects again. Your head tracking preference is preserved.
+**LFE in 22.2**: system spatial audio outputs all 22 main channels and both LFE channels, whatever the speaker layout,
+Triple Balance or LFE routing settings say. Windows folds the two LFE channels into one at the very end. Windows object
+passthrough has a single LFE slot: a lone audible input passes at its original level, and two audible inputs are
+combined as `(LFE1 + LFE2) / √2`. Software binaural renders for headphones as usual.
 
-You can drag the timeline as soon as the duration appears. The player builds checkpoints in the background. On a first jump beyond them, the Core reads forward to the target. It trims priming and remainder and returns PCM from the requested valid-audio frame. Replay, pause and playlist controls use the existing transport. Changing the source cancels the previous work.
+**Slots in Windows object passthrough**: the player first tries one dynamic object for each main channel. When the
+device has too few, it sends some channels to matching static speakers and keeps the others as dynamic objects at
+their own directions. On a device with a 7.1.4 static bed, APAC 7.1.4, 9.1.6 and 22.2 need only 0, 4 and 11 dynamic
+objects. The output dropdown shows the split. Static positions cannot rotate with the listener, so the whole layout
+stays fixed until every channel can be dynamic again. Your head tracking settings are kept for then.
+
+**Seeking**: you can drag the timeline as soon as the duration appears. Checkpoints are built in the background. On a
+first jump beyond them the player reads forward to the target, which may take a moment.
 
 ## E-AC-3 playback (experimental, third-party)
 
@@ -1629,6 +1646,17 @@ shows the result. Except for the clip range, export settings are kept across res
   Diagnostics help distinguish a file problem from a device problem.
 
 The order to check things in when there is no sound is in the README's [FAQ](../README.en.md#faq).
+
+### File limits
+
+Ordinary files stay well within these limits. Past one of them, the player reports an error that says which.
+
+- **Size of an MP4/M4A**: at most 64 MiB of metadata (`moov`) and about 16 MiB for a single packet.
+- **Sample rate of a raw `.ac4`**: playback stops with an error if the rate changes partway. The player does not guess
+  a timeline across two rates.
+- **Seek points in AC-4**: an MP4/M4A needs a container sync sample and a raw `.ac4` a sync-frame range. Both also need
+  the decoder to confirm that it can start decoding there in full (Full random access). Without a single such point
+  the timeline stays greyed out and the file still plays from the beginning.
 
 ## Further reading
 

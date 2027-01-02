@@ -535,7 +535,8 @@ E-AC-3 / JOC 由 OpenJOC 解码，这是一个**实验性第三方**解码器，
 
 两份 vendored 代码与 git 依赖固定在同一个 OpenJOC 提交：`vendor/openjoc-api` 复制了上游的绑定分类器，
 播放器在其中为两类已知码流放宽绑定检查（含不透明 `warp=3` 修剪元素的 OAMD，以及带 1,312 样本 OAMD
-偏移的旧版 Flat 7.1），这类绑定在报告里以 **Object binding** 标出；`vendor/openjoc-joc` 通过
+偏移的旧版 Flat 7.1），这类绑定在报告里以 **Object binding** 标出。带偏移的码流按偏移安排对象更新，
+落到下一个访问单元的更新先存在 `Objects::scheduled`，不提前生效；`vendor/openjoc-joc` 通过
 `[patch]` 替换上游重建 crate，启用 `object-pcm` 保留对象 PCM 的完整浮点范围，修改见其 `UPSTREAM.md`。
 升级 OpenJOC 时两份都要从新提交重新复制。
 
